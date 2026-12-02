@@ -9,6 +9,17 @@ export interface SessionMapping {
   readonly status: SessionStatus;
   readonly pid?: number;
   readonly pidCreatedAt?: number; // Unix ms — approximate process creation time
+  /** Launch parameters remembered so auto-restore relaunches the same way */
+  readonly launch?: LaunchParams;
+}
+
+/** Per-session launch parameters (on top of global settings) */
+export interface LaunchParams {
+  readonly extraArgs?: readonly string[];
+  readonly userName?: string;
+  readonly shellWrapper?: string;
+  /** If set, the session was launched from a preset; keep its terminal name on restore */
+  readonly presetLabel?: string;
 }
 
 /** Entry from ~/.claude/history.jsonl */
@@ -18,4 +29,16 @@ export interface HistoryEntry {
   readonly timestamp: number; // Unix ms
   readonly project: string; // absolute path
   readonly sessionId: string; // UUID v4
+}
+
+/** Pre-configured session template for one-click launch (setting: claudeResurrect.sessionPresets) */
+export interface SessionPreset {
+  readonly label: string;
+  readonly cwd: string;
+  readonly sessionId?: string;
+  readonly args?: readonly string[];
+  readonly terminalName?: string;
+  readonly autoLaunch?: boolean;
+  readonly userName?: string;
+  readonly shellWrapper?: string;
 }

@@ -1,5 +1,5 @@
 import type { SessionMapping } from "./types";
-import { normalizePath } from "./normalize-path";
+import { normalizePath, isSameOrSubPath } from "./normalize-path";
 import { isProcessAlive } from "./process-check";
 
 const STORAGE_KEY = "claudeResurrectMappings";
@@ -37,12 +37,9 @@ export class SessionStore {
     return this.mappings;
   }
 
-  /** Get mappings for a specific project path */
+  /** Get mappings for a project path, including sessions started in its subdirectories (e.g. presets) */
   getByProject(projectPath: string): readonly SessionMapping[] {
-    const normalized = normalizePath(projectPath);
-    return this.mappings.filter(
-      (m) => normalizePath(m.projectPath) === normalized,
-    );
+    return this.mappings.filter((m) => isSameOrSubPath(m.projectPath, projectPath));
   }
 
   /** Get active sessions (interrupted by VSCode restart) for auto-restore */
@@ -88,10 +85,9 @@ export class SessionStore {
 
   /** Mark a session as inactive by sessionId (primary path) */
   async markInactiveBySessionId(sessionId: string, projectPath: string): Promise<void> {
-    const normalized = normalizePath(projectPath);
     const idx = this.mappings.findIndex(
       (m) => m.sessionId === sessionId &&
-        normalizePath(m.projectPath) === normalized,
+        isSameOrSubPath(m.projectPath, projectPath),
     );
     if (idx < 0) return;
 
@@ -109,10 +105,9 @@ export class SessionStore {
 
   /** Mark a session as completed by sessionId (primary path) */
   async markCompletedBySessionId(sessionId: string, projectPath: string): Promise<void> {
-    const normalized = normalizePath(projectPath);
     const idx = this.mappings.findIndex(
       (m) => m.sessionId === sessionId &&
-        normalizePath(m.projectPath) === normalized,
+        isSameOrSubPath(m.projectPath, projectPath),
     );
     if (idx < 0) return;
 
@@ -127,18 +122,17 @@ export class SessionStore {
 
   /** Mark a session as inactive by terminalName (fallback for reload/restart) */
   async markInactive(terminalName: string, projectPath: string): Promise<void> {
-    const normalized = normalizePath(projectPath);
     // Active-priority match: prefer active entries over inactive/completed
     // to avoid the ghost terminal bug with duplicate terminalNames
     let idx = this.mappings.findIndex(
       (m) => m.terminalName === terminalName &&
-        normalizePath(m.projectPath) === normalized &&
+        isSameOrSubPath(m.projectPath, projectPath) &&
         m.status === "active",
     );
     if (idx < 0) {
       idx = this.mappings.findIndex(
         (m) => m.terminalName === terminalName &&
-          normalizePath(m.projectPath) === normalized,
+          isSameOrSubPath(m.projectPath, projectPath),
       );
     }
     if (idx < 0) return;
@@ -157,17 +151,16 @@ export class SessionStore {
 
   /** Mark a session as completed by terminalName (fallback for reload/restart) */
   async markCompleted(terminalName: string, projectPath: string): Promise<void> {
-    const normalized = normalizePath(projectPath);
     // Active-priority match: prefer active entries over inactive/completed
     let idx = this.mappings.findIndex(
       (m) => m.terminalName === terminalName &&
-        normalizePath(m.projectPath) === normalized &&
+        isSameOrSubPath(m.projectPath, projectPath) &&
         m.status === "active",
     );
     if (idx < 0) {
       idx = this.mappings.findIndex(
         (m) => m.terminalName === terminalName &&
-          normalizePath(m.projectPath) === normalized,
+          isSameOrSubPath(m.projectPath, projectPath),
       );
     }
     if (idx < 0) return;

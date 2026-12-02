@@ -400,3 +400,30 @@ describe("SessionStore", () => {
     expect(store.getAll()[0].terminalName).toBe("A");
   });
 });
+
+describe("SessionStore subdirectory matching (presets)", () => {
+  it("getByProject includes subdirectory sessions but not prefix siblings", () => {
+    const { store } = createStore([
+      createMapping({ sessionId: "s1", projectPath: "/home/u/app" }),
+      createMapping({ sessionId: "s2", projectPath: "/home/u/app/packages/api" }),
+      createMapping({ sessionId: "s3", projectPath: "/home/u/app-other" }),
+    ]);
+    const ids = store.getByProject("/home/u/app").map((m) => m.sessionId);
+    expect(ids).toEqual(["s1", "s2"]);
+  });
+
+  it("markInactive by terminalName finds subdirectory session from workspace root", async () => {
+    const { store } = createStore([
+      createMapping({ terminalName: "API", sessionId: "s2", projectPath: "/home/u/app/api" }),
+    ]);
+    await store.markInactive("API", "/home/u/app");
+    expect(store.getAll()[0].status).toBe("inactive");
+  });
+
+  it("upsert preserves launch params", async () => {
+    const { store, persisted } = createStore();
+    await store.upsert(createMapping({ launch: { extraArgs: ["--model", "opus"], presetLabel: "P" } }));
+    const saved = persisted.get("claudeResurrectMappings") as SessionMapping[];
+    expect(saved[0].launch).toEqual({ extraArgs: ["--model", "opus"], presetLabel: "P" });
+  });
+});

@@ -1,10 +1,11 @@
 import * as vscode from "vscode";
 import * as crypto from "node:crypto";
 import * as path from "node:path";
+import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { SessionStore } from "./session-store";
 import { discoverSessions, isValidSessionId, lookupSessionFileSize, readSessionDisplayInfo, resolveDisplayName } from "./claude-dir";
-import type { SessionMapping } from "./types";
+import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
 import { buildClaudeCommand, wrapCommand, prefixedName, DEFAULT_SHELL_WRAPPER } from "./command-builder";
 import type { ClaudeCommandOptions } from "./command-builder";
@@ -15,7 +16,7 @@ export function activate(context: vscode.ExtensionContext): void {
   log = vscode.window.createOutputChannel("TS Recall", { log: true });
   context.subscriptions.push(log);
   const store = SessionStore.fromState(context.globalState);
-  const terminalSessionMap = new Map<vscode.Terminal, string>();
+  const terminalSessionMap = new Map<vscode.Terminal, TrackedTerminal>();
   let projectPath = getProjectPath();
   log.info(`activate: projectPath=${projectPath ?? "none"}`);
 
@@ -78,7 +79,11 @@ export function activate(context: vscode.ExtensionContext): void {
         );
         return;
       }
-      await startNewSession(store, projectPath, updateStatusBar, terminalSessionMap);
+      await startNewSession(store, { projectPath }, updateStatusBar, terminalSessionMap);
+    }),
+
+    vscode.commands.registerCommand("claudeResurrect.launchPreset", async () => {
+      await pickAndLaunchPreset(store, updateStatusBar, terminalSessionMap);
     }),
   );
 
@@ -88,18 +93,18 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!projectPath) return;
 
       const reason = terminal.exitStatus?.reason;
-      const sessionId = terminalSessionMap.get(terminal);
+      const tracked = terminalSessionMap.get(terminal);
 
       if (reason === vscode.TerminalExitReason.Process) {
-        if (sessionId) {
-          void store.markCompletedBySessionId(sessionId, projectPath);
+        if (tracked) {
+          void store.markCompletedBySessionId(tracked.sessionId, tracked.projectPath);
         } else {
           // Fallback: after reload/restart, Map is empty → use terminalName with active-priority
           void store.markCompleted(terminal.name, projectPath);
         }
       } else {
-        if (sessionId) {
-          void store.markInactiveBySessionId(sessionId, projectPath);
+        if (tracked) {
+          void store.markInactiveBySessionId(tracked.sessionId, tracked.projectPath);
         } else {
           void store.markInactive(terminal.name, projectPath);
         }
@@ -124,6 +129,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (autoRestore) {
         await autoRestoreSessions(store, path, updateStatusBar, terminalSessionMap);
       }
+      await autoLaunchPresets(store, updateStatusBar, terminalSessionMap);
       updateStatusBar();
     });
   };
@@ -193,15 +199,16 @@ function resolveClaudePathForWrap(claudePath: string): string {
   }
 }
 
-interface LaunchOptions {
+/** Terminal → session it runs (lost on reload; terminalName is the fallback) */
+interface TrackedTerminal {
+  readonly sessionId: string;
+  readonly projectPath: string;
+}
+type TerminalSessionMap = Map<vscode.Terminal, TrackedTerminal>;
+
+interface LaunchOptions extends LaunchParams {
   readonly mode: ClaudeCommandOptions["mode"];
   readonly cwd: string;
-  /** Extra args on top of the global claudeArgs (e.g. preset args) */
-  readonly extraArgs?: readonly string[];
-  /** Per-launch override; falls back to global userName */
-  readonly userName?: string;
-  /** Per-launch override; falls back to global shellWrapper */
-  readonly shellWrapper?: string;
 }
 
 /** Build the final shell command for a launch (claudeArgs + optional user wrapper). */
@@ -221,15 +228,36 @@ function buildLaunchCommand(opts: LaunchOptions): string {
   });
 }
 
+/** Drop empty fields so globalState stays small */
+function compactLaunch(p: LaunchParams): LaunchParams | undefined {
+  const out: LaunchParams = {
+    ...(p.extraArgs && p.extraArgs.length > 0 ? { extraArgs: p.extraArgs } : {}),
+    ...(p.userName ? { userName: p.userName } : {}),
+    ...(p.shellWrapper ? { shellWrapper: p.shellWrapper } : {}),
+    ...(p.presetLabel ? { presetLabel: p.presetLabel } : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+interface StartSessionOptions {
+  readonly projectPath: string;
+  /** Explicit terminal name (presets). Default: `TS Recall #N` */
+  readonly terminalName?: string;
+  readonly launch?: LaunchParams;
+}
+
 async function startNewSession(
   store: SessionStore,
-  projectPath: string,
+  opts: StartSessionOptions,
   onUpdate: () => void,
-  terminalSessionMap: Map<vscode.Terminal, string>,
+  terminalSessionMap: TerminalSessionMap,
 ): Promise<void> {
+  const { projectPath } = opts;
+  const launch = opts.launch ?? {};
   const sessionId = crypto.randomUUID();
-  const active = store.getActive(projectPath);
-  const name = prefixedName(`TS Recall #${active.length + 1}`, getUserName());
+  const userName = launch.userName || getUserName();
+  const name = opts.terminalName
+    ?? prefixedName(`TS Recall #${store.getActive(projectPath).length + 1}`, userName);
 
   // Save to globalState BEFORE creating terminal (crash-safe)
   const mapping: SessionMapping = {
@@ -238,6 +266,7 @@ async function startNewSession(
     projectPath,
     lastSeen: Date.now(),
     status: "active",
+    ...(compactLaunch(launch) ? { launch: compactLaunch(launch) } : {}),
   };
   await store.upsert(mapping);
 
@@ -247,8 +276,9 @@ async function startNewSession(
     isTransient: true,
   });
   terminal.show();
-  terminal.sendText(buildLaunchCommand({ mode: { kind: "new", sessionId }, cwd: projectPath }));
-  terminalSessionMap.set(terminal, sessionId);
+  terminal.sendText(buildLaunchCommand({ ...launch, mode: { kind: "new", sessionId }, cwd: projectPath }));
+  terminalSessionMap.set(terminal, { sessionId, projectPath });
+  log.info(`startNewSession: ${sessionId.slice(0, 8)} "${name}" cwd=${projectPath}`);
 
   // Record PID for liveness checking on next startup
   const pid = await terminal.processId;
@@ -259,18 +289,29 @@ async function startNewSession(
   onUpdate();
 }
 
+interface ResumeOptions {
+  readonly sessionId: string;
+  readonly displayName: string;
+  /** Session's own project path (may be a subdirectory of the workspace) — also the cwd */
+  readonly projectPath: string;
+  /** Explicit terminal name (presets / restore of preset sessions) */
+  readonly terminalName?: string;
+  readonly launch?: LaunchParams;
+  readonly isAutoRestore?: boolean;
+}
+
+/** Returns true if a terminal was launched */
 async function resumeSession(
   store: SessionStore,
-  sessionId: string,
-  displayName: string,
-  projectPath: string,
+  opts: ResumeOptions,
   onUpdate: () => void,
-  terminalSessionMap: Map<vscode.Terminal, string>,
-  isAutoRestore = false,
-): Promise<void> {
+  terminalSessionMap: TerminalSessionMap,
+): Promise<boolean> {
+  const { sessionId, projectPath } = opts;
+  const launch = opts.launch ?? {};
   if (!isValidSessionId(sessionId)) {
     log.warn(`resumeSession: invalid session ID rejected: ${sessionId.slice(0, 20)}`);
-    return;
+    return false;
   }
 
   if (lookupSessionFileSize(projectPath, sessionId) === 0) {
@@ -279,10 +320,12 @@ async function resumeSession(
       `Terminal Session Recall: Session ${sessionId.slice(0, 8)} has no conversation data. Skipping.`,
     );
     await store.markInactiveBySessionId(sessionId, projectPath);
-    return;
+    return false;
   }
 
-  const terminalName = prefixedName(`TS Recall: ${displayName.slice(0, 30)}`, getUserName());
+  const userName = launch.userName || getUserName();
+  const terminalName = opts.terminalName
+    ?? prefixedName(`TS Recall: ${opts.displayName.slice(0, 30)}`, userName);
 
   const mapping: SessionMapping = {
     terminalName,
@@ -290,21 +333,22 @@ async function resumeSession(
     projectPath,
     lastSeen: Date.now(),
     status: "active",
+    ...(compactLaunch(launch) ? { launch: compactLaunch(launch) } : {}),
   };
   await store.upsert(mapping);
 
-  const config = vscode.workspace.getConfiguration("claudeResurrect");
-  const action = config.get<ResumeDialogAction>("resumeDialogAction", "summary");
-  const command = buildLaunchCommand({ mode: { kind: "resume", sessionId }, cwd: projectPath });
+  const action = cfg().get<ResumeDialogAction>("resumeDialogAction", "summary");
+  const command = buildLaunchCommand({ ...launch, mode: { kind: "resume", sessionId }, cwd: projectPath });
 
   const terminal = vscode.window.createTerminal({
     name: terminalName,
     cwd: projectPath,
     isTransient: true,
   });
-  executeClaudeCommand(terminal, command, { action, isAutoRestore });
+  executeClaudeCommand(terminal, command, { action, isAutoRestore: opts.isAutoRestore ?? false });
   terminal.show();
-  terminalSessionMap.set(terminal, sessionId);
+  terminalSessionMap.set(terminal, { sessionId, projectPath });
+  log.info(`resumeSession: ${sessionId.slice(0, 8)} "${terminalName}" cwd=${projectPath}`);
 
   // Record PID for liveness checking on next startup
   const pid = await terminal.processId;
@@ -313,6 +357,31 @@ async function resumeSession(
   }
 
   onUpdate();
+  return true;
+}
+
+/** Resume a stored mapping, honouring its remembered launch parameters */
+function resumeMapping(
+  store: SessionStore,
+  mapping: SessionMapping,
+  onUpdate: () => void,
+  terminalSessionMap: TerminalSessionMap,
+  isAutoRestore = false,
+): Promise<boolean> {
+  const info = readSessionDisplayInfo(mapping.projectPath, mapping.sessionId);
+  return resumeSession(
+    store,
+    {
+      sessionId: mapping.sessionId,
+      displayName: resolveDisplayName(info, mapping.sessionId),
+      projectPath: mapping.projectPath,
+      terminalName: mapping.launch?.presetLabel ? mapping.terminalName : undefined,
+      launch: mapping.launch,
+      isAutoRestore,
+    },
+    onUpdate,
+    terminalSessionMap,
+  );
 }
 
 /** Auto-restore sessions that were active when VSCode died */
@@ -320,10 +389,9 @@ async function autoRestoreSessions(
   store: SessionStore,
   projectPath: string,
   onUpdate: () => void,
-  terminalSessionMap: Map<vscode.Terminal, string>,
+  terminalSessionMap: TerminalSessionMap,
 ): Promise<void> {
-  const config = vscode.workspace.getConfiguration("claudeResurrect");
-  const maxRestore = config.get<number>("maxAutoRestore", 10);
+  const maxRestore = cfg().get<number>("maxAutoRestore", 10);
   const active = store.getActive(projectPath);
   log.info(`autoRestore: ${active.length} active session(s) found`);
   if (active.length === 0) return;
@@ -339,10 +407,9 @@ async function autoRestoreSessions(
     );
     if (alreadyExists) continue;
 
-    const info = readSessionDisplayInfo(projectPath, mapping.sessionId);
-    const displayName = resolveDisplayName(info, mapping.sessionId);
-    await resumeSession(store, mapping.sessionId, displayName, projectPath, onUpdate, terminalSessionMap, true);
-    restored++;
+    if (await resumeMapping(store, mapping, onUpdate, terminalSessionMap, true)) {
+      restored++;
+    }
   }
 
   if (restored === 0) return;
@@ -353,11 +420,150 @@ async function autoRestoreSessions(
   vscode.window.showInformationMessage(message);
 }
 
+// --- Presets ---
+
+function getSessionPresets(): readonly SessionPreset[] {
+  const v = cfg().get<unknown>("sessionPresets", []);
+  if (!Array.isArray(v)) return [];
+  return v.filter(
+    (p): p is SessionPreset =>
+      typeof p === "object" && p !== null &&
+      typeof (p as SessionPreset).label === "string" &&
+      typeof (p as SessionPreset).cwd === "string",
+  );
+}
+
+async function savePresets(presets: readonly SessionPreset[]): Promise<void> {
+  await cfg().update("sessionPresets", presets, vscode.ConfigurationTarget.Workspace);
+}
+
+function presetTerminalName(preset: SessionPreset): string {
+  return prefixedName(preset.terminalName || preset.label, preset.userName || getUserName());
+}
+
+function presetLaunchParams(preset: SessionPreset): LaunchParams {
+  return {
+    extraArgs: preset.args ?? [],
+    userName: preset.userName || undefined,
+    shellWrapper: preset.shellWrapper || undefined,
+    presetLabel: preset.label,
+  };
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Launch a preset. Returns true if a new terminal was started. */
+async function launchPreset(
+  store: SessionStore,
+  preset: SessionPreset,
+  onUpdate: () => void,
+  terminalSessionMap: TerminalSessionMap,
+  opts: { quiet?: boolean } = {},
+): Promise<boolean> {
+  const warn = (msg: string): void => {
+    log.warn(`launchPreset "${preset.label}": ${msg}`);
+    if (!opts.quiet) vscode.window.showWarningMessage(`Preset "${preset.label}": ${msg}`);
+  };
+
+  if (!preset.cwd || !isDirectory(preset.cwd)) {
+    warn(`directory "${preset.cwd}" does not exist.`);
+    return false;
+  }
+
+  const terminalName = presetTerminalName(preset);
+  const existing = vscode.window.terminals.find((t) => t.name === terminalName);
+  if (existing) {
+    if (!opts.quiet) existing.show();
+    return false;
+  }
+
+  const launch = presetLaunchParams(preset);
+  if (preset.sessionId) {
+    if (!isValidSessionId(preset.sessionId)) {
+      warn("invalid session ID.");
+      return false;
+    }
+    if (lookupSessionFileSize(preset.cwd, preset.sessionId) === 0) {
+      warn(`session ${preset.sessionId.slice(0, 8)} no longer exists.`);
+      return false;
+    }
+    return resumeSession(
+      store,
+      {
+        sessionId: preset.sessionId,
+        displayName: preset.label,
+        projectPath: preset.cwd,
+        terminalName,
+        launch,
+        isAutoRestore: opts.quiet ?? false,
+      },
+      onUpdate,
+      terminalSessionMap,
+    );
+  }
+
+  await startNewSession(store, { projectPath: preset.cwd, terminalName, launch }, onUpdate, terminalSessionMap);
+  return true;
+}
+
+/** Launch presets marked autoLaunch (after auto-restore, trusted workspaces only) */
+async function autoLaunchPresets(
+  store: SessionStore,
+  onUpdate: () => void,
+  terminalSessionMap: TerminalSessionMap,
+): Promise<void> {
+  if (!vscode.workspace.isTrusted) {
+    log.info("autoLaunch: skipped — workspace is not trusted");
+    return;
+  }
+  const presets = getSessionPresets().filter((p) => p.autoLaunch === true);
+  let launched = 0;
+  for (const preset of presets) {
+    if (await launchPreset(store, preset, onUpdate, terminalSessionMap, { quiet: true })) {
+      launched++;
+    }
+  }
+  if (launched > 0) {
+    vscode.window.showInformationMessage(
+      `Terminal Session Recall: Auto-launched ${launched} preset(s).`,
+    );
+  }
+}
+
+async function pickAndLaunchPreset(
+  store: SessionStore,
+  onUpdate: () => void,
+  terminalSessionMap: TerminalSessionMap,
+): Promise<void> {
+  const presets = getSessionPresets();
+  if (presets.length === 0) {
+    vscode.window.showInformationMessage(
+      "Terminal Session Recall: No presets configured. Use \"Manage Presets\" to create one.",
+    );
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    presets.map((p) => ({
+      label: `$(bookmark) ${p.label}`,
+      description: `${p.cwd}${p.autoLaunch ? " · auto-launch" : ""}`,
+      preset: p,
+    })),
+    { placeHolder: "Select preset to launch" },
+  );
+  if (picked) await launchPreset(store, picked.preset, onUpdate, terminalSessionMap);
+}
+
 async function showQuickPick(
   store: SessionStore,
   projectPath: string,
   onUpdate: () => void,
-  terminalSessionMap: Map<vscode.Terminal, string>,
+  terminalSessionMap: TerminalSessionMap,
 ): Promise<void> {
   const QUICK_PICK_LIMIT = 20;
 
@@ -379,7 +585,7 @@ async function showQuickPick(
 
   // Filter out tracked sessions with no conversation data
   const hasFile = (m: SessionMapping): boolean =>
-    lookupSessionFileSize(projectPath, m.sessionId) > 0;
+    lookupSessionFileSize(m.projectPath, m.sessionId) > 0;
 
   // Merge inactive + untracked into resumable, sorted by lastSeen, limited to N
   const merged = [
@@ -388,9 +594,11 @@ async function showQuickPick(
   ].sort((a, b) => b.lastSeen - a.lastSeen);
 
   interface MenuItem extends vscode.QuickPickItem {
-    action: "new" | "continue" | "reset-stale" | "focus" | "resume-tracked" | "resume-discovered";
+    action: "new" | "continue" | "reset-stale" | "focus" | "resume-tracked" | "resume-discovered"
+      | "launch-preset" | "manage-presets";
     mapping?: SessionMapping;
     discovered?: DiscoveredSession;
+    preset?: SessionPreset;
   }
 
   const items: MenuItem[] = [];
@@ -412,6 +620,33 @@ async function showQuickPick(
     action: "continue",
   });
 
+  items.push({
+    label: "$(settings-gear) Manage Presets",
+    description: "Create, edit and launch session presets",
+    action: "manage-presets",
+  });
+
+  // Presets section
+  const presets = getSessionPresets();
+  if (presets.length > 0) {
+    items.push({ label: "Presets", kind: vscode.QuickPickItemKind.Separator, action: "new" });
+    const openNames = new Set(vscode.window.terminals.map((t) => t.name));
+    for (const preset of presets) {
+      const running = openNames.has(presetTerminalName(preset));
+      items.push({
+        label: `$(bookmark) ${preset.label}`,
+        description: [
+          preset.sessionId ? preset.sessionId.slice(0, 8) : "new session",
+          preset.autoLaunch ? "auto-launch" : "",
+          running ? "running $(arrow-right)" : "",
+        ].filter(Boolean).join(" · "),
+        detail: preset.cwd,
+        action: "launch-preset",
+        preset,
+      });
+    }
+  }
+
   // Show reset action when stale active sessions exist (terminal gone but status still active)
   const liveTerminalNames = vscode.window.terminals.map((t) => t.name);
   const staleCount = activeItems.filter((m) => !liveTerminalNames.includes(m.terminalName)).length;
@@ -431,8 +666,8 @@ async function showQuickPick(
       action: "new",
     });
     for (const mapping of activeItems) {
-      const size = formatSize(lookupSessionFileSize(projectPath, mapping.sessionId));
-      const activeInfo = readSessionDisplayInfo(projectPath, mapping.sessionId);
+      const size = formatSize(lookupSessionFileSize(mapping.projectPath, mapping.sessionId));
+      const activeInfo = readSessionDisplayInfo(mapping.projectPath, mapping.sessionId);
       const activeDisplay = activeInfo.customTitle ?? activeInfo.firstPrompt;
       items.push({
         label: `$(terminal) ${mapping.terminalName}`,
@@ -454,8 +689,8 @@ async function showQuickPick(
   for (const entry of merged) {
     if (remaining <= 0) break;
     if (entry.kind === "tracked") {
-      const size = formatSize(lookupSessionFileSize(projectPath, entry.mapping.sessionId));
-      const trackedInfo = readSessionDisplayInfo(projectPath, entry.mapping.sessionId);
+      const size = formatSize(lookupSessionFileSize(entry.mapping.projectPath, entry.mapping.sessionId));
+      const trackedInfo = readSessionDisplayInfo(entry.mapping.projectPath, entry.mapping.sessionId);
       const trackedDisplay = resolveDisplayName(trackedInfo, entry.mapping.sessionId);
       resumableMenuItems.push({
         label: `$(circle-outline) ${trackedDisplay}`,
@@ -489,8 +724,8 @@ async function showQuickPick(
   const completedMenuItems: MenuItem[] = [];
   for (const mapping of completedItems) {
     if (remaining <= 0) break;
-    const size = formatSize(lookupSessionFileSize(projectPath, mapping.sessionId));
-    const completedInfo = readSessionDisplayInfo(projectPath, mapping.sessionId);
+    const size = formatSize(lookupSessionFileSize(mapping.projectPath, mapping.sessionId));
+    const completedInfo = readSessionDisplayInfo(mapping.projectPath, mapping.sessionId);
     const completedDisplay = resolveDisplayName(completedInfo, mapping.sessionId);
     completedMenuItems.push({
       label: `$(check) ${completedDisplay}`,
@@ -518,7 +753,15 @@ async function showQuickPick(
 
   switch (selected.action) {
     case "new":
-      await startNewSession(store, projectPath, onUpdate, terminalSessionMap);
+      await startNewSession(store, { projectPath }, onUpdate, terminalSessionMap);
+      break;
+    case "launch-preset":
+      if (selected.preset) {
+        await launchPreset(store, selected.preset, onUpdate, terminalSessionMap);
+      }
+      break;
+    case "manage-presets":
+      await vscode.commands.executeCommand("workbench.action.openWorkspaceSettingsFile");
       break;
     case "reset-stale": {
       const names = vscode.window.terminals.map((t) => t.name);
@@ -565,23 +808,14 @@ async function showQuickPick(
       break;
     case "resume-tracked":
       if (selected.mapping) {
-        const m = selected.mapping;
-        const resumeInfo = readSessionDisplayInfo(projectPath, m.sessionId);
-        await resumeSession(
-          store,
-          m.sessionId,
-          resolveDisplayName(resumeInfo, m.sessionId),
-          projectPath,
-          onUpdate,
-          terminalSessionMap,
-        );
+        await resumeMapping(store, selected.mapping, onUpdate, terminalSessionMap);
       }
       break;
     case "resume-discovered":
       if (selected.discovered) {
         const d = selected.discovered;
         const displayName = d.customTitle ?? d.firstPrompt;
-        await resumeSession(store, d.sessionId, displayName, projectPath, onUpdate, terminalSessionMap);
+        await resumeSession(store, { sessionId: d.sessionId, displayName, projectPath }, onUpdate, terminalSessionMap);
       }
       break;
   }

@@ -42,6 +42,10 @@
       {
         "command": "claudeResurrect.dumpState",
         "title": "Claude Resurrect: Dump State (Debug)"
+      },
+      {
+        "command": "claudeResurrect.launchPreset",
+        "title": "Claude Resurrect: Launch Session Preset"
       }
     ],
     "configuration": {
@@ -94,6 +98,57 @@
           "type": "string",
           "default": "su - {user} -c {script}",
           "markdownDescription": "Command template used when `userName` is set. Placeholders: `{user}`, `{cwd}` (escaped), `{cmd}` (raw claude command), `{script}` (`cd <cwd> && <cmd>` escaped as one shell word — use it after `-c`). Empty = no wrapping. Example: `sudo -iu {user} bash -c {script}`"
+        },
+        "claudeResurrect.sessionPresets": {
+          "type": "array",
+          "default": [],
+          "scope": "resource",
+          "description": "Pre-configured session templates for one-click launch (stored in workspace settings).",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "cwd"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "description": "Display name"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working directory"
+              },
+              "sessionId": {
+                "type": "string",
+                "description": "Session ID to resume (--resume). Omit to start a new session"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Extra CLI arguments for this preset (added after claudeArgs)"
+              },
+              "terminalName": {
+                "type": "string",
+                "description": "Terminal tab name (defaults to label)"
+              },
+              "autoLaunch": {
+                "type": "boolean",
+                "default": false,
+                "description": "Launch automatically on VS Code startup (trusted workspaces only)"
+              },
+              "userName": {
+                "type": "string",
+                "description": "Run as this system user (overrides userName)"
+              },
+              "shellWrapper": {
+                "type": "string",
+                "description": "Wrapper template override (see shellWrapper)"
+              }
+            }
+          }
         }
       }
     }
@@ -124,7 +179,8 @@
         "claudeResurrect.claudePath",
         "claudeResurrect.claudeArgs",
         "claudeResurrect.userName",
-        "claudeResurrect.shellWrapper"
+        "claudeResurrect.shellWrapper",
+        "claudeResurrect.sessionPresets"
       ]
     }
   }
