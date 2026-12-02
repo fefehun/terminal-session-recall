@@ -11,6 +11,8 @@ import type { GroupModel, TreeItemModel } from "../../../src/session-tree-model"
 interface Api {
   getMappings(): readonly SessionMapping[];
   getSessionTree(): Promise<readonly GroupModel[]>;
+  reorderLive(moved: readonly string[], target: string | undefined): Promise<void>;
+  getLiveOrder(): { manual: boolean; ids: readonly string[] };
 }
 interface FakeRecord { argv: string[]; cwd: string; pid: number }
 interface State { newSessionId?: string; closedSessionId?: string; exitedSessionId?: string }
@@ -51,6 +53,14 @@ async function waitFor<T>(what: string, fn: () => T | undefined | false, timeout
 let api: Api;
 const mapping = (id: string): SessionMapping | undefined => api.getMappings().find((m) => m.sessionId === id);
 let lastTree: readonly GroupModel[] = [];
+const liveLabels = async (): Promise<string[]> => {
+  await refreshTree();
+  return (lastTree.find((g) => g.id === "live")?.items ?? []).filter((i) => i.kind === "live").map((i) => i.label);
+};
+/** window.terminals names, filtered to `labels`, in window.terminals order */
+const terminalOrderOf = (labels: readonly string[]): string[] =>
+  vscode.window.terminals.map((t) => t.name).filter((n) => labels.includes(n));
+const ORDER_SET = ["manual claude", "API preset", "Renamed session"];
 const refreshTree = async (): Promise<void> => { lastTree = await api.getSessionTree(); };
 const treeItem = (group: string, pred: (i: TreeItemModel) => boolean): TreeItemModel | undefined =>
   lastTree.find((g) => g.id === group)?.items.find(pred);
@@ -169,6 +179,21 @@ if (PHASE === "1") {
     await refreshTree();
     assert.equal(treeItem("untracked", (i) => i.label === "manual claude"), undefined);
   });
+
+  test("Live order follows the terminal opening order by default", async () => {
+    const labels = await liveLabels();
+    assert.deepEqual(labels, terminalOrderOf(labels));
+    assert.deepEqual(labels, ["API preset", "Renamed session", "manual claude"]);
+    assert.equal(api.getLiveOrder().manual, false);
+  });
+
+  test("dragging in Live sets a custom order (manual)", async () => {
+    const idOf = (name: string): string => api.getMappings().find((m) => m.status === "active" && m.terminalName === name)!.sessionId;
+    await api.reorderLive([idOf("manual claude")], idOf("API preset"));
+    assert.deepEqual(await liveLabels(), ORDER_SET);
+    assert.equal(api.getLiveOrder().manual, true);
+    assert.equal(lastTree.find((g) => g.id === "live")?.description, "custom order");
+  });
 }
 
 if (PHASE === "2") {
@@ -202,6 +227,21 @@ if (PHASE === "2") {
   test("after restart: the session whose claude exited (terminal left open) is NOT restored", async () => {
     assert.equal(resumes(loadState().exitedSessionId!).length, 0);
     assert.equal(mapping(loadState().exitedSessionId!)?.status, "completed");
+  });
+
+  test("after restart: terminals are recreated in the custom Live order", async () => {
+    await waitFor("all three restored", () => ORDER_SET.every((n) => vscode.window.terminals.some((t) => t.name === n)), 30_000);
+    assert.deepEqual(terminalOrderOf(ORDER_SET), ORDER_SET);
+    const labels = await liveLabels();
+    assert.deepEqual(labels.filter((l) => ORDER_SET.includes(l)), ORDER_SET);
+    assert.equal(api.getLiveOrder().manual, true);
+  });
+
+  test("Reset Live Order returns to following the terminal order", async () => {
+    await vscode.commands.executeCommand("claudeResurrect.view.resetOrder");
+    await waitFor("manual off", () => api.getLiveOrder().manual === false);
+    const labels = await liveLabels();
+    assert.deepEqual(labels, terminalOrderOf(labels));
   });
 
   test("sidebar after restart: exited session under Completed, closed session under Resumable", async () => {

@@ -22,6 +22,7 @@ import { applyRenameToPresets, sanitizePresets } from "./preset-utils";
 import { formatAge, formatSize } from "./format";
 import { SessionTreeProvider, type SessionNode } from "./session-tree";
 import type { GroupModel, TreeInputs } from "./session-tree-model";
+import { applyDrop, nextSavedOrder, orderLive, sortForRestore, type LiveOrder } from "./session-order";
 import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
 import { buildClaudeCommand, wrapCommand, prefixedName, DEFAULT_SHELL_WRAPPER } from "./command-builder";
@@ -34,6 +35,9 @@ export interface TerminalSessionRecallApi {
   getMappings(): readonly SessionMapping[];
   /** Current model of the Sessions sidebar view */
   getSessionTree(): Promise<readonly GroupModel[]>;
+  /** Same as a drag & drop in the Live group (moved before target; undefined = end) */
+  reorderLive(moved: readonly string[], target: string | undefined): Promise<void>;
+  getLiveOrder(): LiveOrder;
 }
 
 export function activate(context: vscode.ExtensionContext): TerminalSessionRecallApi {
@@ -43,6 +47,21 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   const terminalSessionMap = new Map<vscode.Terminal, TrackedTerminal>();
   let projectPath = getProjectPath();
   log.info(`activate: projectPath=${projectPath ?? "none"}`);
+
+  // --- Live order (opening order by default, drag & drop → manual) ---
+  const orderedLive = (): SessionMapping[] => {
+    const live = projectPath ? store.getByProject(projectPath).filter((m) => m.status === "active") : [];
+    return orderLive(live, vscode.window.terminals.map((t) => t.name), store.getLiveOrder());
+  };
+  /** Keep the saved order in step with the terminals (automatic) or add newcomers (manual) */
+  const syncLiveOrder = (): void => {
+    void store.setLiveOrder(nextSavedOrder(orderedLive(), store.getLiveOrder()));
+  };
+  const reorderLive = async (moved: readonly string[], target: string | undefined): Promise<void> => {
+    const current = orderedLive().map((m) => m.sessionId);
+    await store.setLiveOrder(applyDrop(current, moved, target, store.getLiveOrder()));
+    log.info(`liveOrder: manual → [${store.getLiveOrder().ids.slice(0, current.length).map((id) => id.slice(0, 8)).join(", ")}]`);
+  };
 
   // --- Sidebar: Sessions view ---
   const displayCache = new Map<string, string>();
@@ -83,14 +102,25 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       fileSize: sizeOf,
       limit: Math.max(1, cfg().get<number>("maxQuickPickSessions", 20)),
       now: Date.now(),
+      orderLive: (live) => orderLive(live, vscode.window.terminals.map((t) => t.name), store.getLiveOrder()),
+      liveOrderManual: store.getLiveOrder().manual,
     };
   };
-  const tree = new SessionTreeProvider(buildTreeInputs);
+  const tree = new SessionTreeProvider(buildTreeInputs, reorderLive);
   const treeView = vscode.window.createTreeView("claudeResurrect.sessions", {
     treeDataProvider: tree,
+    dragAndDropController: tree,
+    canSelectMany: true,
     showCollapseAll: true,
   });
-  const unsubscribeStore = store.onDidChange(() => tree.refresh());
+  const setOrderContext = (): void => {
+    void vscode.commands.executeCommand("setContext", "claudeResurrect.liveOrderManual", store.getLiveOrder().manual);
+  };
+  setOrderContext();
+  const unsubscribeStore = store.onDidChange(() => {
+    setOrderContext();
+    tree.refresh();
+  });
   context.subscriptions.push(
     treeView,
     { dispose: unsubscribeStore },
@@ -114,6 +144,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   context.subscriptions.push(statusBar);
 
   const updateStatusBar = (): void => {
+    syncLiveOrder();
     tree.refresh();
     if (!projectPath) {
       statusBar.hide();
@@ -309,7 +340,11 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     return name ? vscode.window.terminals.find((t) => t.name === name) : undefined;
   };
   context.subscriptions.push(
-    vscode.commands.registerCommand("claudeResurrect.view.refresh", () => tree.refresh()),
+    vscode.commands.registerCommand("claudeResurrect.view.refresh", () => updateStatusBar()),
+    vscode.commands.registerCommand("claudeResurrect.view.resetOrder", async () => {
+      await store.setLiveOrder({ manual: false, ids: store.getLiveOrder().ids });
+      updateStatusBar();
+    }),
     vscode.commands.registerCommand("claudeResurrect.view.focus", (node?: SessionNode) => {
       const t = terminalOf(node);
       if (t) t.show();
@@ -350,7 +385,12 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     }),
   );
 
-  return { getMappings: () => store.getAll(), getSessionTree: () => tree.snapshot() };
+  return {
+    getMappings: () => store.getAll(),
+    getSessionTree: () => tree.snapshot(),
+    reorderLive,
+    getLiveOrder: () => store.getLiveOrder(),
+  };
 }
 
 export function deactivate(): void {
@@ -640,7 +680,8 @@ async function autoRestoreSessions(
   }
   if (active.length === 0) return;
 
-  const toRestore = active.slice(0, maxRestore);
+  // Recreate terminals in the saved Live order → the terminal panel matches after a restart
+  const toRestore = sortForRestore(active, store.getLiveOrder()).slice(0, maxRestore);
   const skipped = active.length - toRestore.length;
 
   let restored = 0;

@@ -2,7 +2,7 @@
   "name": "terminal-session-recall",
   "displayName": "Terminal Session Recall (fefehun)",
   "description": "Automatically resume Claude Code CLI sessions after VSCode restart",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "publisher": "fefehun",
   "license": "MIT",
   "icon": "art/icon.png",
@@ -86,6 +86,11 @@
         "command": "claudeResurrect.view.launchPreset",
         "title": "Launch Preset",
         "icon": "$(play)"
+      },
+      {
+        "command": "claudeResurrect.view.resetOrder",
+        "title": "Reset Live Order (follow terminal opening order)",
+        "icon": "$(list-ordered)"
       }
     ],
     "configuration": {
@@ -262,6 +267,11 @@
           "command": "claudeResurrect.dumpState",
           "when": "view == claudeResurrect.sessions",
           "group": "9_debug@1"
+        },
+        {
+          "command": "claudeResurrect.view.resetOrder",
+          "when": "view == claudeResurrect.sessions && claudeResurrect.liveOrderManual",
+          "group": "1_actions@3"
         }
       ],
       "view/item/context": [
@@ -299,6 +309,11 @@
           "command": "claudeResurrect.managePresets",
           "when": "view == claudeResurrect.sessions && viewItem == preset",
           "group": "inline@2"
+        },
+        {
+          "command": "claudeResurrect.view.resetOrder",
+          "when": "view == claudeResurrect.sessions && viewItem == group-live && claudeResurrect.liveOrderManual",
+          "group": "inline@1"
         }
       ],
       "commandPalette": [
@@ -321,6 +336,10 @@
         {
           "command": "claudeResurrect.view.launchPreset",
           "when": "false"
+        },
+        {
+          "command": "claudeResurrect.view.resetOrder",
+          "when": "claudeResurrect.liveOrderManual"
         }
       ]
     }

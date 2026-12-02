@@ -28,6 +28,8 @@ export interface TreeItemModel {
 export interface GroupModel {
   readonly id: GroupId;
   readonly label: string;
+  /** Shown next to the label (e.g. "custom order") */
+  readonly description?: string;
   readonly items: readonly TreeItemModel[];
 }
 
@@ -54,6 +56,10 @@ export interface TreeInputs {
   /** Max items in Resumable / Completed */
   readonly limit: number;
   readonly now: number;
+  /** Sort the live sessions (session-order.ts); identity if omitted */
+  readonly orderLive?: (live: readonly SessionMapping[]) => readonly SessionMapping[];
+  /** The Live order was set by drag & drop */
+  readonly liveOrderManual?: boolean;
 }
 
 const short = (id: string): string => id.slice(0, 8);
@@ -74,8 +80,8 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
   const byRecent = <T extends { lastSeen: number }>(a: T, b: T): number => b.lastSeen - a.lastSeen;
 
   // --- Live ---
-  const live: TreeItemModel[] = input.mappings
-    .filter((m) => m.status === "active")
+  const activeMappings = input.mappings.filter((m) => m.status === "active");
+  const live: TreeItemModel[] = (input.orderLive ? input.orderLive(activeMappings) : activeMappings)
     .map((m) => {
       const hasTerminal = input.openTerminalNames.has(m.terminalName);
       const tag = originTag(m);
@@ -185,7 +191,12 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
   });
 
   return [
-    { id: "live", label: `Live (${live.filter((i) => i.kind === "live").length})`, items: live },
+    {
+      id: "live",
+      label: `Live (${live.filter((i) => i.kind === "live").length})`,
+      ...(input.liveOrderManual ? { description: "custom order" } : {}),
+      items: live,
+    },
     { id: "untracked", label: `Untracked terminals (${untracked.length})`, items: untracked },
     { id: "resumable", label: `Resumable (${resumable.length})`, items: resumable },
     { id: "completed", label: `Completed (${completed.length})`, items: completed },

@@ -51,6 +51,7 @@ const vscode = {
     terminals: [] as unknown[],
   },
   commands: {
+    executeCommand: vi.fn(() => Promise.resolve()),
     registerCommand: vi.fn((id: string, handler: (...args: unknown[]) => unknown) => {
       registeredCommands.set(id, handler);
       return { dispose: vi.fn() };
@@ -80,6 +81,7 @@ const vscode = {
   ThemeColor: class { constructor(public id: string) {} },
   TreeItem: class { constructor(public label: string, public collapsibleState?: number) {} },
   TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+  DataTransferItem: class { constructor(public value: unknown) {} },
   MarkdownString: class {
     value = "";
     constructor(v = "") { this.value = v; }

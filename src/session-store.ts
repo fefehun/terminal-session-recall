@@ -1,8 +1,10 @@
 import type { SessionMapping } from "./types";
 import { normalizePath, isSameOrSubPath } from "./normalize-path";
 import { isProcessAlive } from "./process-check";
+import { EMPTY_ORDER, parseLiveOrder, sameOrder, type LiveOrder } from "./session-order";
 
 const STORAGE_KEY = "claudeResurrectMappings";
+const ORDER_KEY = "claudeResurrectLiveOrder";
 
 /**
  * In-memory session store backed by a persistence callback.
@@ -12,11 +14,14 @@ export class SessionStore {
   private mappings: SessionMapping[];
   private readonly persist: (key: string, value: unknown) => Thenable<void>;
   private readonly listeners = new Set<() => void>();
+  private liveOrder: LiveOrder;
 
   constructor(
     initial: SessionMapping[],
     persist: (key: string, value: unknown) => Thenable<void>,
+    initialOrder: unknown = EMPTY_ORDER,
   ) {
+    this.liveOrder = parseLiveOrder(initialOrder);
     // Migrate legacy entries that lack a status field
     this.mappings = initial.map((m) => ({
       ...m,
@@ -47,7 +52,19 @@ export class SessionStore {
     update(key: string, value: unknown): Thenable<void>;
   }): SessionStore {
     const saved = state.get<SessionMapping[]>(STORAGE_KEY, []);
-    return new SessionStore(saved, (k, v) => state.update(k, v));
+    return new SessionStore(saved, (k, v) => state.update(k, v), state.get<unknown>(ORDER_KEY, EMPTY_ORDER));
+  }
+
+  /** Saved order of the Live group (see session-order.ts) */
+  getLiveOrder(): LiveOrder {
+    return this.liveOrder;
+  }
+
+  /** Persist a new Live order; no-op (no event) if unchanged */
+  async setLiveOrder(order: LiveOrder): Promise<void> {
+    if (sameOrder(order, this.liveOrder)) return;
+    this.liveOrder = order;
+    await this.persist(ORDER_KEY, order);
   }
 
   getAll(): readonly SessionMapping[] {

@@ -418,3 +418,25 @@ describe("SessionStore.onDidChange", () => {
     expect(persisted.get("claudeResurrectMappings")).toHaveLength(1);
   });
 });
+
+describe("SessionStore live order", () => {
+  it("loads, validates and persists the live order; unchanged → no write", async () => {
+    const writes: string[] = [];
+    const store = new SessionStore([], (k) => { writes.push(k); return Promise.resolve(); }, { manual: true, ids: ["a", 3] });
+    expect(store.getLiveOrder()).toEqual({ manual: true, ids: ["a"] });
+    await store.setLiveOrder({ manual: true, ids: ["a"] });
+    expect(writes).toEqual([]);
+    await store.setLiveOrder({ manual: false, ids: ["b", "a"] });
+    expect(writes).toEqual(["claudeResurrectLiveOrder"]);
+    expect(store.getLiveOrder().ids).toEqual(["b", "a"]);
+  });
+
+  it("fromState reads the order key", () => {
+    const data: Record<string, unknown> = { claudeResurrectLiveOrder: { manual: true, ids: ["x"] } };
+    const store = SessionStore.fromState({
+      get: <T>(k: string, d: T): T => (k in data ? (data[k] as T) : d),
+      update: () => Promise.resolve(),
+    });
+    expect(store.getLiveOrder()).toEqual({ manual: true, ids: ["x"] });
+  });
+});

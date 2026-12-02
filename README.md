@@ -16,7 +16,10 @@
   - **Untracked terminals** — open terminals the extension does not track (Linux: shows whether `claude` runs inside) → **Adopt**
   - **Resumable** / **Completed** — interrupted, closed and finished sessions (incl. ones started outside the extension) → **Resume**
   - **Presets** — saved presets, running/auto-launch markers → **Launch**, **Edit**
-  - title bar: New Session, Manage Presets, Refresh; `…`: Adopt, Show Menu, Dump State
+  - title bar: New Session, Manage Presets, Refresh; `…`: Adopt, Show Menu, Dump State, Reset Live Order
+- **Live order** — follows the terminal opening order; drag & drop in the Live group for a custom order
+  (Reset Live Order to go back). Auto-restore recreates terminals in that order, so after a restart the
+  terminal panel matches. Dragging tabs *in the terminal panel* is invisible to extensions (VS Code API limit).
 - **Status bar** — live session count; tooltip lists the live sessions
 - **Session menu** (QuickPick) — new session, continue last, resume interrupted / completed sessions,
   sessions started outside the extension (from `~/.claude/history.jsonl`), reset stale entries
@@ -94,6 +97,8 @@ Tests never touch your real `~/.claude`, your running VS Code or a real `claude`
 - WSL2: shell integration may not activate, so commands can arrive before the shell is ready
   (upstream [#77](https://github.com/orangewk/terminal-session-recall/issues/77)).
 - Process-based adopt detection is Linux-only.
+- The terminal panel's tab order cannot be read or changed by extensions; the Live order follows the opening
+  order or your drag & drop order in the sidebar (`npm run experiment:terminal-order` documents this).
 
 ## Data Access
 

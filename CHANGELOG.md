@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.0 (fefehun)
+
+- Add: **Live order** in the Sessions sidebar
+  - by default follows the terminal opening order (`window.terminals`)
+  - drag & drop inside the Live group sets a custom order (shown as "custom order"); new sessions go to the end
+  - **Reset Live Order** (view `…` menu / Live header) returns to the automatic order
+  - auto-restore recreates terminals in the saved order, so the terminal panel matches after a restart
+- Note: VS Code exposes no terminal tab order to extensions — dragging tabs in the terminal panel is not
+  visible to the extension (verified: `npm run experiment:terminal-order`)
+
 ## 2.0.0 (fefehun)
 
 Fork of upstream 1.1.0. Not published to the Marketplace.

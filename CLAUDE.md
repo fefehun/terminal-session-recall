@@ -55,6 +55,7 @@ Kiadás: `/vsix-release` skill (`.claude/skills/vsix-release/`).
 | `session-tree-model.ts` | oldalsávos nézet adatmodellje (csoportok, jelölések) — tiszta | ✅ |
 | `session-tree.ts` | oldalsávos nézet TreeDataProvider (vscode) | integrációs |
 | `format.ts` | kor / méret feliratok | ✅ |
+| `session-order.ts` | Live sorrend: megnyitási sorrend / kézi (drag & drop), restore sorrend — tiszta | ✅ |
 | `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
 | `normalize-path.ts` | útvonal-normalizálás, `isSameOrSubPath` | ✅ |
 
@@ -72,7 +73,9 @@ Kiadás: `/vsix-release` skill (`.claude/skills/vsix-release/`).
 7. **Naplózás** a `log` (LogOutputChannel, „TS Recall”) csatornára; `console.log` nem.
 8. **Terminálba indítás:** resume/continue → `executeClaudeCommand` (resume-dialógus kezelés);
    új munkamenet → `sendText(buildLaunchCommand(...))`. Ne építs parancsot kézzel.
-9. **CLI-függés:** ha a CLI formátumára/kapcsolójára építesz, vedd fel a `docs/cli-compatibility.md`
+9. **Terminálsorrend:** a VS Code nem ad API-t a fülsorrendhez; a `window.terminals` csak megnyitási
+   sorrend (kísérlet: `npm run experiment:terminal-order`). Ne építs arra, hogy a panel átrendezése látszik.
+10. **CLI-függés:** ha a CLI formátumára/kapcsolójára építesz, vedd fel a `docs/cli-compatibility.md`
    táblázatába és írj hozzá contract tesztet (`src/cli-contract.test.ts`, `src/__fixtures__/cli-<ver>/`).
 
 ## Munkamódszer

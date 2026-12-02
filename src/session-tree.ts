@@ -17,18 +17,53 @@ const ICONS: Record<TreeItemModel["kind"], vscode.ThemeIcon> = {
   preset: new vscode.ThemeIcon("bookmark"),
 };
 
+const DND_MIME = "application/vnd.code.tree.claudeResurrect.sessions";
+
+/** Called when live items are dropped: moved sessionIds, target sessionId (undefined = end) */
+export type LiveDropHandler = (moved: readonly string[], target: string | undefined) => Promise<void>;
+
 /**
  * TreeDataProvider for the sidebar. Builds the whole model once per refresh
  * (inputs are gathered asynchronously by the extension) and serves groups from it.
  */
-export class SessionTreeProvider implements vscode.TreeDataProvider<SessionNode> {
+export class SessionTreeProvider
+implements vscode.TreeDataProvider<SessionNode>, vscode.TreeDragAndDropController<SessionNode> {
+  readonly dragMimeTypes = [DND_MIME];
+  readonly dropMimeTypes = [DND_MIME];
   private readonly emitter = new vscode.EventEmitter<SessionNode | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
   private tree: GroupModel[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly modelListeners = new Set<(tree: readonly GroupModel[]) => void>();
 
-  constructor(private readonly buildInputs: () => Promise<TreeInputs>) {}
+  constructor(
+    private readonly buildInputs: () => Promise<TreeInputs>,
+    private readonly onLiveDrop?: LiveDropHandler,
+  ) {}
+
+  // --- Drag & drop: only Live items, only within the Live group ---
+
+  handleDrag(source: readonly SessionNode[], data: vscode.DataTransfer): void {
+    const ids = source.flatMap((n) =>
+      n.type === "item" && (n.item.kind === "live" || n.item.kind === "stale") && n.item.mapping
+        ? [n.item.mapping.sessionId]
+        : []);
+    if (ids.length > 0) data.set(DND_MIME, new vscode.DataTransferItem(ids));
+  }
+
+  async handleDrop(target: SessionNode | undefined, data: vscode.DataTransfer): Promise<void> {
+    const raw = data.get(DND_MIME)?.value as unknown;
+    const moved = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+    if (moved.length === 0 || !this.onLiveDrop) return;
+    if (target?.type === "group") {
+      if (target.group.id === "live") await this.onLiveDrop(moved, undefined); // header → end
+      return;
+    }
+    if (target?.type === "item" && (target.item.kind === "live" || target.item.kind === "stale") && target.item.mapping) {
+      await this.onLiveDrop(moved, target.item.mapping.sessionId);
+    }
+    // dropped elsewhere (other groups / empty space) → ignored
+  }
 
   /** Debounced refresh (many events arrive in bursts) */
   refresh(): void {
@@ -76,6 +111,7 @@ export class SessionTreeProvider implements vscode.TreeDataProvider<SessionNode>
       );
       ti.id = `group:${g.id}`;
       ti.contextValue = `group-${g.id}`;
+      if (g.description) ti.description = g.description;
       return ti;
     }
 

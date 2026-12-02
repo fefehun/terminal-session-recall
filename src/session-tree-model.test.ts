@@ -130,3 +130,17 @@ describe("originTag", () => {
     expect(originTag(m({}))).toBe("launched");
   });
 });
+
+describe("Live ordering hook", () => {
+  it("uses orderLive and marks custom order", () => {
+    const t = buildSessionTree(inputs({
+      mappings: [m({ sessionId: id(1), terminalName: "A" }), m({ sessionId: id(2), terminalName: "B" })],
+      openTerminalNames: new Set(["A", "B"]),
+      orderLive: (live) => [...live].reverse(),
+      liveOrderManual: true,
+    }));
+    const live = group(t, "live");
+    expect(live.items.map((i) => i.label)).toEqual(["B", "A"]);
+    expect(live.description).toBe("custom order");
+  });
+});
