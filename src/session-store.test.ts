@@ -272,75 +272,47 @@ describe("SessionStore", () => {
     expect(store.getAll()[0].status).toBe("inactive");
   });
 
-  describe("pruneDeadProcesses", () => {
-    it("marks dead processes as inactive", async () => {
+  describe("partitionActiveByLiveness", () => {
+    const P = "C:\\dev\\my-project";
+    it("dead process → restorable (the normal case after a VS Code restart)", async () => {
       mockIsProcessAlive.mockResolvedValue(false);
-      const { store } = createStore([
-        createMapping({ terminalName: "A", status: "active", pid: 1234, pidCreatedAt: Date.now() }),
-      ]);
-
-      const pruned = await store.pruneDeadProcesses("C:\\dev\\my-project");
-      expect(pruned).toBe(1);
-      expect(store.getAll()[0].status).toBe("inactive");
+      const { store } = createStore([createMapping({ pid: 1234, pidCreatedAt: Date.now() })]);
+      const r = await store.partitionActiveByLiveness(P);
+      expect(r.restorable).toHaveLength(1);
+      expect(r.running).toHaveLength(0);
+      expect(store.getAll()[0].status).toBe("active"); // query only, no state change
     });
 
-    it("leaves alive processes as active", async () => {
+    it("alive process → running (do not duplicate)", async () => {
       mockIsProcessAlive.mockResolvedValue(true);
-      const { store } = createStore([
-        createMapping({ terminalName: "A", status: "active", pid: 1234, pidCreatedAt: Date.now() }),
-      ]);
-
-      const pruned = await store.pruneDeadProcesses("C:\\dev\\my-project");
-      expect(pruned).toBe(0);
-      expect(store.getAll()[0].status).toBe("active");
+      const { store } = createStore([createMapping({ pid: 1234, pidCreatedAt: Date.now() })]);
+      const r = await store.partitionActiveByLiveness(P);
+      expect(r.running).toHaveLength(1);
+      expect(r.restorable).toHaveLength(0);
     });
 
-    it("skips sessions without pid (safe side)", async () => {
-      const { store } = createStore([
-        createMapping({ terminalName: "A", status: "active" }),
-      ]);
-
-      const pruned = await store.pruneDeadProcesses("C:\\dev\\my-project");
-      expect(pruned).toBe(0);
-      expect(store.getAll()[0].status).toBe("active");
-      expect(mockIsProcessAlive).not.toHaveBeenCalled();
-    });
-
-    it("leaves process as active when check returns undefined", async () => {
+    it("no pid or undeterminable → restorable", async () => {
       mockIsProcessAlive.mockResolvedValue(undefined);
       const { store } = createStore([
-        createMapping({ terminalName: "A", status: "active", pid: 1234, pidCreatedAt: Date.now() }),
+        createMapping({ sessionId: "a" }),
+        createMapping({ sessionId: "b", pid: 1, pidCreatedAt: 1 }),
       ]);
-
-      const pruned = await store.pruneDeadProcesses("C:\\dev\\my-project");
-      expect(pruned).toBe(0);
-      expect(store.getAll()[0].status).toBe("active");
+      const r = await store.partitionActiveByLiveness(P);
+      expect(r.restorable.map((m) => m.sessionId)).toEqual(["a", "b"]);
     });
 
-    it("only prunes sessions for the given project", async () => {
-      mockIsProcessAlive.mockResolvedValue(false);
+    it("ignores inactive/completed and other projects; distinguishes duplicate names by pid", async () => {
+      mockIsProcessAlive.mockImplementation(async (pid: number) => pid === 2222);
       const { store } = createStore([
-        createMapping({ terminalName: "A", sessionId: "sess-a", status: "active", pid: 1234, pidCreatedAt: Date.now(), projectPath: "C:\\dev\\project-a" }),
-        createMapping({ terminalName: "B", sessionId: "sess-b", status: "active", pid: 5678, pidCreatedAt: Date.now(), projectPath: "C:\\dev\\project-b" }),
+        createMapping({ terminalName: "T", sessionId: "dead", pid: 1111, pidCreatedAt: 1 }),
+        createMapping({ terminalName: "T", sessionId: "alive", pid: 2222, pidCreatedAt: 1 }),
+        createMapping({ sessionId: "inactive", status: "inactive" }),
+        createMapping({ sessionId: "done", status: "completed" }),
+        createMapping({ sessionId: "other", projectPath: "C:\\dev\\other" }),
       ]);
-
-      const pruned = await store.pruneDeadProcesses("C:\\dev\\project-a");
-      expect(pruned).toBe(1);
-      expect(store.getAll().find(m => m.sessionId === "sess-a")!.status).toBe("inactive");
-      expect(store.getAll().find(m => m.sessionId === "sess-b")!.status).toBe("active");
-    });
-
-    it("uses sessionId to prune correct entry among duplicate terminalNames", async () => {
-      mockIsProcessAlive.mockImplementation(async (pid: number) => pid === 1111 ? false : true);
-      const { store } = createStore([
-        createMapping({ terminalName: "TS Recall #1", sessionId: "sess-dead", status: "active", pid: 1111, pidCreatedAt: Date.now() }),
-        createMapping({ terminalName: "TS Recall #1", sessionId: "sess-alive", status: "active", pid: 2222, pidCreatedAt: Date.now() }),
-      ]);
-
-      const pruned = await store.pruneDeadProcesses("C:\\dev\\my-project");
-      expect(pruned).toBe(1);
-      expect(store.getAll().find(m => m.sessionId === "sess-dead")!.status).toBe("inactive");
-      expect(store.getAll().find(m => m.sessionId === "sess-alive")!.status).toBe("active");
+      const r = await store.partitionActiveByLiveness(P);
+      expect(r.restorable.map((m) => m.sessionId)).toEqual(["dead"]);
+      expect(r.running.map((m) => m.sessionId)).toEqual(["alive"]);
     });
   });
 

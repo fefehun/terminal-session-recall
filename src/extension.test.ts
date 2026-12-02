@@ -45,6 +45,7 @@ const vscode = {
     showWarningMessage: vi.fn(),
     onDidCloseTerminal: vi.fn(() => ({ dispose: vi.fn() })),
     onDidOpenTerminal: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidEndTerminalShellExecution: vi.fn(() => ({ dispose: vi.fn() })),
     terminals: [] as unknown[],
   },
   commands: {

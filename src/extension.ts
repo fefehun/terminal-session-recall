@@ -25,10 +25,15 @@ import type { ClaudeCommandOptions } from "./command-builder";
 
 let log: vscode.LogOutputChannel;
 
-export function activate(context: vscode.ExtensionContext): void {
+/** Read-only API returned from activate() — used by integration tests and other extensions */
+export interface TerminalSessionRecallApi {
+  getMappings(): readonly SessionMapping[];
+}
+
+export function activate(context: vscode.ExtensionContext): TerminalSessionRecallApi {
   log = vscode.window.createOutputChannel("TS Recall", { log: true });
   context.subscriptions.push(log);
-  const store = SessionStore.fromState(context.globalState);
+  const store = SessionStore.fromState(testStateOverride() ?? context.globalState);
   const terminalSessionMap = new Map<vscode.Terminal, TrackedTerminal>();
   let projectPath = getProjectPath();
   log.info(`activate: projectPath=${projectPath ?? "none"}`);
@@ -111,7 +116,17 @@ export function activate(context: vscode.ExtensionContext): void {
       await adoptSession(store, projectPath, updateStatusBar, terminalSessionMap);
     }),
 
-    vscode.commands.registerCommand("claudeResurrect.launchPreset", async () => {
+    // Optional argument: preset label (for keybindings: "args": "My preset")
+    vscode.commands.registerCommand("claudeResurrect.launchPreset", async (label?: unknown) => {
+      if (typeof label === "string") {
+        const preset = getSessionPresets().find((p) => p.label === label);
+        if (!preset) {
+          vscode.window.showWarningMessage(`Terminal Session Recall: No preset named "${label}".`);
+          return;
+        }
+        await launchPreset(store, preset, updateStatusBar, terminalSessionMap);
+        return;
+      }
       await pickAndLaunchPreset(store, updateStatusBar, terminalSessionMap);
     }),
 
@@ -135,6 +150,21 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     { dispose: () => clearInterval(renamePoll) },
     vscode.window.onDidOpenTerminal((t) => knownNames.set(t, t.name)),
+  );
+
+  // --- claude exited inside a still-open terminal → completed (not restored later) ---
+  context.subscriptions.push(
+    vscode.window.onDidEndTerminalShellExecution(({ terminal, execution, exitCode }) => {
+      const tracked = terminalSessionMap.get(terminal);
+      const commandLine = execution.commandLine.value;
+      const mapping = tracked
+        ? store.getAll().find((m) => m.sessionId === tracked.sessionId)
+        : store.getAll().find((m) => m.status === "active" && m.terminalName === terminal.name);
+      if (!mapping || mapping.status !== "active") return;
+      if (!isClaudeCommandFor(commandLine, mapping.sessionId)) return;
+      log.info(`claude exited (code ${exitCode ?? "?"}) in "${terminal.name}" → completed`);
+      void store.markCompletedBySessionId(mapping.sessionId, mapping.projectPath).then(updateStatusBar);
+    }),
   );
 
   // --- Terminal lifecycle tracking ---
@@ -171,18 +201,18 @@ export function activate(context: vscode.ExtensionContext): void {
     const config = vscode.workspace.getConfiguration("claudeResurrect");
     const autoRestore = config.get<boolean>("autoRestore", true);
 
-    // 14日（336時間）超過のマッピングを globalState から削除
+    // Drop mappings older than 14 days (336 h)
     void store.pruneExpired(336);
 
-    // dead process を先にクリーンアップしてから autoRestore
-    // exit 済みセッションの誤復元を防ぐ
-    void store.pruneDeadProcesses(path).then(async () => {
+    // Sessions that ended normally (claude exited) are already "completed" via
+    // onDidEndTerminalShellExecution, so every remaining "active" entry was interrupted.
+    void (async () => {
       if (autoRestore) {
         await autoRestoreSessions(store, path, updateStatusBar, terminalSessionMap);
       }
       await autoLaunchPresets(store, updateStatusBar, terminalSessionMap);
       updateStatusBar();
-    });
+    })();
   };
 
   if (projectPath) {
@@ -199,6 +229,8 @@ export function activate(context: vscode.ExtensionContext): void {
     });
     context.subscriptions.push(folderListener);
   }
+
+  return { getMappings: () => store.getAll() };
 }
 
 export function deactivate(): void {
@@ -206,6 +238,29 @@ export function deactivate(): void {
 }
 
 // --- Helper functions ---
+
+/**
+ * Integration tests only: VS Code keeps globalState in memory while running extension tests,
+ * so a restart cannot be simulated. If TSR_TEST_STATE_FILE is set, persist to that JSON file.
+ */
+function testStateOverride(): { get<T>(key: string, d: T): T; update(key: string, v: unknown): Thenable<void> } | undefined {
+  const file = process.env.TSR_TEST_STATE_FILE;
+  if (!file) return undefined;
+  const read = (): Record<string, unknown> => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  };
+  return {
+    get: <T>(key: string, d: T): T => (key in read() ? (read()[key] as T) : d),
+    update: (key: string, v: unknown) => {
+      fs.writeFileSync(file, JSON.stringify({ ...read(), [key]: v }));
+      return Promise.resolve();
+    },
+  };
+}
 
 function getProjectPath(): string | undefined {
   const folders = vscode.workspace.workspaceFolders;
@@ -286,6 +341,7 @@ function compactLaunch(p: LaunchParams): LaunchParams | undefined {
     ...(p.userName ? { userName: p.userName } : {}),
     ...(p.shellWrapper ? { shellWrapper: p.shellWrapper } : {}),
     ...(p.presetLabel ? { presetLabel: p.presetLabel } : {}),
+    ...(p.renamed ? { renamed: true } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -426,7 +482,7 @@ function resumeMapping(
       sessionId: mapping.sessionId,
       displayName: resolveDisplayName(info, mapping.sessionId),
       projectPath: mapping.projectPath,
-      terminalName: mapping.launch?.presetLabel ? mapping.terminalName : undefined,
+      terminalName: mapping.launch?.presetLabel || mapping.launch?.renamed ? mapping.terminalName : undefined,
       launch: mapping.launch,
       isAutoRestore,
     },
@@ -445,8 +501,8 @@ async function autoRestoreSessions(
   const maxRestore = Math.max(0, cfg().get<number>("maxAutoRestore", 10));
   const maxAgeHours = cfg().get<number>("autoRestoreMaxAge", 24);
   const cutoff = Date.now() - maxAgeHours * 60 * 60 * 1000;
-  const all = store.getActive(projectPath);
-  log.info(`autoRestore: ${all.length} active session(s) found`);
+  const { running, restorable: all } = await store.partitionActiveByLiveness(projectPath);
+  log.info(`autoRestore: ${all.length} interrupted, ${running.length} still running elsewhere`);
   if (all.length === 0) return;
 
   // Too old to auto-restore → demote to inactive (still resumable from the menu).
@@ -619,6 +675,15 @@ async function pickAndLaunchPreset(
   if (picked) await launchPreset(store, picked.preset, onUpdate, terminalSessionMap);
 }
 
+/**
+ * Did this shell command run the claude CLI for the given session?
+ * Every command the extension sends contains the session ID (--session-id / --resume <id>),
+ * also inside a userName wrapper. Manually typed `claude` without an ID is not matched.
+ */
+function isClaudeCommandFor(commandLine: string, sessionId: string): boolean {
+  return commandLine.includes(sessionId);
+}
+
 // --- Rename sync ---
 
 async function onTerminalRenamed(
@@ -634,7 +699,7 @@ async function onTerminalRenamed(
   );
   if (!mapping) return;
   log.info(`rename: "${oldName}" → "${terminal.name}" (${mapping.sessionId.slice(0, 8)})`);
-  await store.upsert({ ...mapping, terminalName: terminal.name });
+  await store.upsert({ ...mapping, terminalName: terminal.name, launch: { ...mapping.launch, renamed: true } });
 
   const updated = applyRenameToPresets(getSessionPresets(), {
     sessionId: mapping.sessionId,

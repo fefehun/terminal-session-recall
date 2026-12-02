@@ -20,6 +20,8 @@ export interface LaunchParams {
   readonly shellWrapper?: string;
   /** If set, the session was launched from a preset; keep its terminal name on restore */
   readonly presetLabel?: string;
+  /** The user renamed the terminal; keep that name on restore */
+  readonly renamed?: boolean;
 }
 
 /** Entry from ~/.claude/history.jsonl */

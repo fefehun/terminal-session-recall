@@ -174,21 +174,29 @@ export class SessionStore {
     await this.persist(STORAGE_KEY, this.mappings);
   }
 
-  /** Mark active sessions whose OS process has died as inactive */
-  async pruneDeadProcesses(projectPath: string): Promise<number> {
-    const actives = this.getActive(projectPath);
-    let pruned = 0;
-    for (const m of actives) {
-      if (m.pid == null) continue; // no pid recorded — skip (safe side)
-      const alive = await isProcessAlive(m.pid, m.pidCreatedAt ?? 0);
-      if (alive === false) {
-        await this.markInactiveBySessionId(m.sessionId, m.projectPath);
-        pruned++;
-      }
-      // alive === true or undefined → leave as active
+  /**
+   * Split the project's active sessions by whether their terminal process still runs.
+   *
+   * An "active" entry at startup means VS Code went away without the terminal being closed.
+   * - process still alive (pid + start time match) → the terminal lives on (e.g. another window):
+   *   restoring it would create a duplicate → `running`
+   * - process dead, or unknown (no pid / check failed) → `restorable`
+   *
+   * (Upstream ran pruneDeadProcesses() before auto-restore, which demoted exactly the sessions
+   * that should be restored, because the old shells always die with VS Code — upstream #57.)
+   */
+  async partitionActiveByLiveness(
+    projectPath: string,
+  ): Promise<{ running: SessionMapping[]; restorable: SessionMapping[] }> {
+    const running: SessionMapping[] = [];
+    const restorable: SessionMapping[] = [];
+    for (const m of this.getActive(projectPath)) {
+      const alive = m.pid == null ? undefined : await isProcessAlive(m.pid, m.pidCreatedAt ?? 0);
+      (alive === true ? running : restorable).push(m);
     }
-    return pruned;
+    return { running, restorable };
   }
+
 
   /** Mark active sessions whose terminal no longer exists as inactive */
   async resetStale(projectPath: string, liveTerminalNames: readonly string[]): Promise<number> {

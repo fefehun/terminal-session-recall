@@ -94,8 +94,8 @@ describe.runIf(process.platform !== "win32")("process-check with real processes"
   });
 });
 
-describe.runIf(process.platform !== "win32")("SessionStore.pruneDeadProcesses with real processes", () => {
-  it("keeps the live session active, demotes the dead one", async () => {
+describe.runIf(process.platform !== "win32")("SessionStore.partitionActiveByLiveness with real processes", () => {
+  it("live terminal → running, dead or pid-less → restorable", async () => {
     const { SessionStore } = await import("../../src/session-store");
     const now = Date.now();
     const live = startShell("sleep 10", "/", fakeEnv());
@@ -110,8 +110,8 @@ describe.runIf(process.platform !== "win32")("SessionStore.pruneDeadProcesses wi
       ],
       () => Promise.resolve(),
     );
-    expect(await store.pruneDeadProcesses("/w/app")).toBe(1);
-    const status = Object.fromEntries(store.getAll().map((m) => [m.terminalName, m.status]));
-    expect(status).toEqual({ live: "active", dead: "inactive", nopid: "active" });
+    const r = await store.partitionActiveByLiveness("/w/app");
+    expect(r.running.map((m) => m.terminalName)).toEqual(["live"]);
+    expect(r.restorable.map((m) => m.terminalName)).toEqual(["dead", "nopid"]);
   });
 });
