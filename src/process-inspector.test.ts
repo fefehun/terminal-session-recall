@@ -48,7 +48,7 @@ describe("pure procfs parsers", () => {
   });
 });
 
-describe("inspectClaudeProcess with fake procfs", () => {
+describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake procfs", () => {
   let root: string;
   const proc = (pid: number, files: { cmdline?: string; children?: string; cwd?: string; uid?: number }): void => {
     const dir = path.join(root, String(pid));
@@ -68,7 +68,7 @@ describe("inspectClaudeProcess with fake procfs", () => {
   });
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  it.runIf(process.platform !== "win32")("finds claude grandchild with cwd and session id", () => {
+  it("finds claude grandchild with cwd and session id", () => {
     const info = inspectClaudeProcess(100, root);
     expect(info).toEqual({ pid: 300, cwd: "/work/app", userName: undefined, sessionId: ID });
   });

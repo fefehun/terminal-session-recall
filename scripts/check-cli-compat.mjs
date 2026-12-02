@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Read-only smoke check of the installed Claude CLI against what this extension relies on.
 // Prints structure only (keys, counts) — never prompt or conversation content.
-// Usage: npm run check:cli [-- <claudePath>]
+// Usage: npm run check:cli [-- [--flags-only] [<claudePath>]]
+//   --flags-only  only check the CLI binary (for CI, where ~/.claude has no data)
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-const claude = process.argv[2] ?? "claude";
+const args = process.argv.slice(2);
+const flagsOnly = args.includes("--flags-only");
+const claude = args.find((a) => !a.startsWith("--")) ?? "claude";
 const claudeDir = path.join(os.homedir(), ".claude");
 let failed = 0;
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -24,6 +27,11 @@ try {
 }
 for (const flag of ["--session-id", "--resume", "--continue"]) {
   help.includes(flag) ? ok(`flag ${flag}`) : bad(`flag ${flag} missing from --help`);
+}
+
+if (flagsOnly) {
+  console.log(failed ? `\n${failed} check(s) FAILED` : "\nCLI flag checks passed.");
+  process.exit(failed ? 1 : 0);
 }
 
 console.log("~/.claude/history.jsonl");

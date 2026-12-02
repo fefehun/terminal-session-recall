@@ -1,0 +1,22 @@
+name: Claude CLI watch
+
+# Weekly early warning: does the latest Claude CLI still accept the flags we emit?
+# (Format contracts are covered by fixtures in the normal test run.)
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest-cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: npm run check:cli -- --flags-only
