@@ -1,42 +1,69 @@
-# Claude Resurrect — Claude Code 設定
+# Terminal Session Recall (fefehun fork) — Claude Code szabályok
 
-> 汎用ルール（行動規範、git運用、Dependabotポリシー、環境注意事項等）は `~/.claude/CLAUDE.md` を参照（chezmoi管理）。
+## Projekt
 
-## プロジェクト概要
+VS Code bővítmény, amely a Claude Code CLI munkameneteit követi és VS Code újraindítás után visszaállítja.
+Az upstream (`orangewk/terminal-session-recall`) 2026-04 óta szünetel; ez a fork saját használatra,
+saját igények szerint fejlődik. **Marketplace-re nem publikálunk**, helyi `.vsix` a kimenet.
 
-VSCode 再起動時に Claude Code CLI セッションを自動復元する拡張機能。
+- `origin` = `fefehun/terminal-session-recall` (ide dolgozunk)
+- `upstream` = `orangewk/terminal-session-recall` (csak olvasásra; oda nem pusholunk, nem nyitunk PR-t)
 
-## 開発コマンド
+## Parancsok
 
 ```bash
-npm run typecheck  # 型チェック
-npm run test       # Vitest テスト
-npm run compile    # ビルド（esbuild で out/ に出力）
-npm run watch      # ファイル変更監視 + 自動ビルド
-npm run package    # .vsix パッケージ作成
+npm run typecheck   # tsc
+npm run test        # vitest
+npm run compile     # esbuild → out/
+npm run watch       # fejlesztés közben
+npm run package     # .vsix (vscode:prepublish lefordítja előtte)
+npm run check:cli   # a telepített Claude CLI kompatibilitásának ellenőrzése (csak olvas)
 ```
 
-**品質ゲート**（作業完了前に必ず実行）: `npm run typecheck && npm run test && npm run compile`
+**Minőségkapu** (minden munka végén kötelező): `npm run typecheck && npm run test && npm run compile`
 
-## アーキテクチャ
+Kiadás: `/vsix-release` skill (`.claude/skills/vsix-release/`).
 
-### ~/.claude/ アクセス制約
+## Architektúra
 
-- `claude-dir.ts` が唯一の `~/.claude/` アクセスモジュール
-- 他のモジュールから fs で直接 `~/.claude/` に触ることを禁止
-- 読み取り専用のみ。書き込み API は一切使用しない
+| Fájl | Szerep | Vitest |
+|------|--------|:-:|
+| `extension.ts` | vscode API: parancsok, menü, terminálok, auto-restore, presetek, adopt, rename-szinkron | csak aktiválás (mock) |
+| `claude-dir.ts` | **egyetlen** `~/.claude/` hozzáférés (csak olvasás) | ✅ |
+| `session-store.ts` | munkamenet-nyilvántartás (globalState, persist callback DI) | ✅ |
+| `command-builder.ts` | shell-parancs építés, escape, `shellWrapper` | ✅ (valódi shell-lel is) |
+| `process-inspector.ts` | Linux `/proc` bejárás (adopt) | ✅ (fake procfs) |
+| `preset-utils.ts` | preset validálás, átnevezés | ✅ |
+| `preset-webview.ts` | Manage Presets webview | ❌ (F5) |
+| `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
+| `normalize-path.ts` | útvonal-normalizálás, `isSameOrSubPath` | ✅ |
 
-### テスト可能ファイル
+## Kemény szabályok
 
-| ファイル | Vitest テスト可能 | 理由 |
-|---------|:-:|------|
-| claude-dir.ts | Yes | fs のみ依存。vscode API 非依存 |
-| session-store.ts | Yes | persist コールバックで DI 済み |
-| normalize-path.ts | Yes | 純粋関数 |
-| extension.ts | No | vscode API 依存。F5 デバッグで検証 |
+1. **`~/.claude/` csak a `claude-dir.ts`-ből**, és csak olvasva. Más modul nem nyúlhat hozzá fs-sel.
+2. **Shell-parancs csak a `command-builder.ts`-en át.** Minden felhasználói/beállításból jövő érték
+   `shellEscape()`-elve kerül a parancsba; sablon-helyettesítés egy menetben (`wrapCommand`).
+3. **Workspace Trust:** parancsot befolyásoló új beállítást fel kell venni a `package.json`
+   `capabilities.untrustedWorkspaces.restrictedConfigurations` listájába. Automatikus indítás csak
+   `vscode.workspace.isTrusted` esetén.
+4. **Útvonal-egyezés:** soha ne nyers `startsWith` — `isSameOrSubPath()` (a `/app` ne egyezzen a `/app-x`-szel).
+5. **Webview-ból jövő üzenet nem megbízható:** alak-ellenőrzés (`parseMessage`) + `sanitizePresets`.
+6. **Session ID** mindig `isValidSessionId()`-dal ellenőrizve, mielőtt parancsba vagy útvonalba kerül.
+7. **Naplózás** a `log` (LogOutputChannel, „TS Recall”) csatornára; `console.log` nem.
+8. **Terminálba indítás:** resume/continue → `executeClaudeCommand` (resume-dialógus kezelés);
+   új munkamenet → `sendText(buildLaunchCommand(...))`. Ne építs parancsot kézzel.
+9. **CLI-függés:** ha a CLI formátumára/kapcsolójára építesz, vedd fel a `docs/cli-compatibility.md`
+   táblázatába és írj hozzá contract tesztet (`src/cli-contract.test.ts`, `src/__fixtures__/cli-<ver>/`).
 
-## コーディングスタイル
+## Munkamódszer
 
-- TypeScript strict
-- イミュータブル操作（spread で新オブジェクト作成）
-- `any` 禁止（`unknown` を使う）
+- Írás előtt olvasd el az érintett modult és a meglévő segédfüggvényeket — ne implementálj újra.
+- Kis, fókuszált commitok; ág: `feature/<név>` vagy `fix/<név>` → `main`.
+- Commit előtt: `git status` (minden új fájl benne van?), minőségkapu.
+- Push / PR / release csak a felhasználó kérésére.
+
+## Kódstílus
+
+- TypeScript strict, `any` tilos (`unknown` + szűkítés)
+- Immutábilis műveletek (spread, új objektum)
+- Dokumentáció és commit üzenetek: kód/commit angolul, projekt-dokumentáció magyarul

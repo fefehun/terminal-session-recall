@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.0.0 (fefehun fork)
+
+Fork of upstream 1.1.0. Not published to the Marketplace.
+
+- Add: `claudeArgs` — extra CLI arguments for every session (shell-escaped)
+- Add: `userName` + `shellWrapper` — run sessions as another user; safe default `su - {user} -c {script}`
+- Add: session presets (`sessionPresets`), **Launch Session Preset**, **Manage Presets** webview, `autoLaunch`
+- Add: **Adopt Running Session** — Linux `/proc` detection, history fallback, saves a preset
+- Add: terminal rename sync (session store + preset), status bar tooltip
+- Add: sessions remember launch params, so auto-restore relaunches presets identically
+- Add: `maxAutoRestore` and `maxQuickPickSessions` settings
+- Fix: `autoRestoreMaxAge` was declared but ignored — now limits auto-restore by last activity
+- Fix: path matching is separator-aware (`/app` no longer matches `/app-x`)
+- Security: Workspace Trust — command-related settings are restricted; no auto-launch in untrusted workspaces
+- Build: `@vscode/vsce` dev dependency, `vscode:prepublish`, `.vsix` slimmed from 7.8 MB to 1 MB
+- Test: Claude CLI 2.1.334 contract tests, `npm run check:cli`; CI on Linux + Windows, weekly latest-CLI check
+- Docs: README rewritten (accurate data-access section), Hungarian CLAUDE.md, `docs/cli-compatibility.md`
+
 ## 1.1.0 (pre-release)
 
 > **Beta**: Claude CLI v2.1.90+ のダイアログ変更への緊急対応。ターミナル出力のパターンマッチに依存しており、動作が不安定になる可能性があります。

@@ -1,10 +1,9 @@
-# Terminal Session Recall
+# Terminal Session Recall — fefehun fork
 
-> Unofficial VSCode extension — Automatically restore Claude Code CLI sessions after restart
-
-> **Maintenance paused (2026-04):** Claude CLI ships breaking changes too frequently for this extension to keep up. No further updates are planned for the foreseeable future, and current versions may break on newer CLI releases. Use at your own risk.
-
-> **メンテナンス休止中 (2026-04):** Claude CLI の破壊的変更の頻度が高く、追随を断念しました。当面更新の予定はなく、新しい CLI バージョンでは動作しなくなる可能性があります。ご利用は自己責任でお願いします。
+> Unofficial VS Code extension — automatically restore Claude Code CLI sessions after restart.
+>
+> Personal fork of [orangewk/terminal-session-recall](https://github.com/orangewk/terminal-session-recall)
+> (maintenance paused upstream in 2026-04). Not published to the Marketplace — install the `.vsix` locally.
 
 ![Demo](art/demo.gif)
 
@@ -12,107 +11,96 @@
 
 ## Features
 
-- Status bar shows live and idle session counts for the current project
-- QuickPick session manager: start new sessions, resume interrupted or completed sessions
-- Automatically restores interrupted sessions when VSCode restarts
-- Reset stale sessions — clear "active" entries whose terminal no longer exists
-- Diagnostic logging in the Output panel (channel: "TS Recall") for troubleshooting
+- **Status bar** — live session count; tooltip lists the live sessions
+- **Session menu** (QuickPick) — new session, continue last, resume interrupted / completed sessions,
+  sessions started outside the extension (from `~/.claude/history.jsonl`), reset stale entries
+- **Auto-restore** — interrupted sessions are resumed when VS Code restarts (age and count limited)
+- **Dead-process pruning** — sessions whose process died are not resurrected as zombies
+- **Resume dialog handling** — answers the CLI's large-session resume dialog (`summary` / `full` / `ask`)
+- **Custom CLI arguments** — `claudeArgs` for every session, plus per-preset args
+- **Run as another user** — `userName` + `shellWrapper` (e.g. `su` / `sudo`), `[user]` terminal prefix
+- **Session presets** — one-click launch of saved sessions/directories, optional auto-launch on startup,
+  managed in a webview (**Claude Resurrect: Manage Presets**)
+- **Adopt running sessions** — start tracking a `claude` you launched manually in a terminal
+  (Linux: detected from `/proc`; elsewhere: chosen from history)
+- **Terminal rename sync** — renaming a terminal tab updates the tracked session and its preset
+- Diagnostic log: Output panel → channel **TS Recall**
 
-## Requirements
+## Install
 
-- Claude Code CLI must be installed and available on your PATH
+1. Uninstall the original `orange-creatives.terminal-session-recall` (same command IDs).
+2. `npm ci && npm run package` → `terminal-session-recall-<version>.vsix`
+   (or download the `vsix` artifact from a CI run / GitHub release of this fork).
+3. VS Code → Extensions → `…` → **Install from VSIX…**
+
+Requires the Claude Code CLI on your `PATH` (or set `claudeResurrect.claudePath`).
+Tested CLI versions: see [docs/cli-compatibility.md](docs/cli-compatibility.md).
 
 ## Settings
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| claudeResurrect.autoRestore | true | Automatically restore interrupted sessions on startup |
-| claudeResurrect.autoRestoreMaxAge | 24 | Maximum age (hours) of sessions to auto-restore |
-| claudeResurrect.claudePath | "claude" | Path to the Claude CLI executable |
-| claudeResurrect.resumeDialogAction | "summary" | How to handle CLI's large-session resume dialog: `summary`, `full`, or `ask` |
+| `claudeResurrect.autoRestore` | `true` | Restore interrupted sessions on startup |
+| `claudeResurrect.autoRestoreMaxAge` | `24` | Only auto-restore sessions active within this many hours (0 = no limit) |
+| `claudeResurrect.maxAutoRestore` | `10` | Max sessions restored on startup |
+| `claudeResurrect.maxQuickPickSessions` | `20` | Max resumable/completed entries in the menu |
+| `claudeResurrect.claudePath` | `"claude"` | Claude CLI executable |
+| `claudeResurrect.claudeArgs` | `[]` | Extra CLI args for every session, one per item (e.g. `["--model", "opus"]`) |
+| `claudeResurrect.userName` | `""` | Run sessions as this system user (via `shellWrapper`) |
+| `claudeResurrect.shellWrapper` | `su - {user} -c {script}` | Wrapper template; placeholders `{user}`, `{cwd}`, `{cmd}`, `{script}` |
+| `claudeResurrect.resumeDialogAction` | `"summary"` | Resume dialog answer: `summary`, `full`, `ask` |
+| `claudeResurrect.sessionPresets` | `[]` | Presets (edit via **Manage Presets**) |
+
+`{script}` is `cd <cwd> && <claude command>` escaped as a single shell word, so it is safe after `-c`:
+e.g. `sudo -iu {user} bash -c {script}`. All values are shell-escaped.
+
+**Workspace Trust:** in untrusted workspaces the workspace-level values of `claudePath`, `claudeArgs`,
+`userName`, `shellWrapper` and `sessionPresets` are ignored, and presets are never auto-launched —
+a cloned repository cannot make the extension run arbitrary commands.
+
+## Commands
+
+| Command | |
+|---------|--|
+| Claude Resurrect: Show Menu | Session menu (also: click the status bar) |
+| Claude Resurrect: New Session | Start a new tracked session |
+| Claude Resurrect: Launch Session Preset | Pick and launch a preset |
+| Claude Resurrect: Manage Presets | Preset editor webview |
+| Claude Resurrect: Adopt Running Session | Track a manually started session (and save it as a preset) |
+| Claude Resurrect: Dump State (Debug) | Print all tracked sessions to an output channel |
 
 ## Limitations
 
-- **Only sessions started through this extension are fully tracked.** The status bar "live" count and auto-restore only cover sessions launched via the QuickPick menu or auto-restore. Sessions started manually in a terminal (e.g., `claude` or `claude --resume`) are not tracked as "live" — they may appear as idle in the session list even while running.
-- **This extension does not manage session data.** It only reads what Claude CLI creates. Sessions with no conversation (e.g., opened and immediately closed) are excluded from the session list, but cannot be deleted by this extension.
-- **Read-only by design.** Deleting or modifying `~/.claude/` data is out of scope. Use Claude CLI directly to manage session history.
-- **WSL2 terminals are not fully supported.** Shell integration does not reliably activate in WSL2 terminals, which can cause session restore commands to be sent before the shell is ready. If you need session persistence in WSL2, consider using tmux or similar terminal multiplexers instead. See [#63](https://github.com/orangewk/terminal-session-recall/issues/63) for details.
+- Only sessions launched or adopted by the extension are tracked as "live".
+- The extension depends on undocumented Claude CLI file formats — run `npm run check:cli` after CLI updates.
+- WSL2: shell integration may not activate, so commands can arrive before the shell is ready
+  (upstream [#77](https://github.com/orangewk/terminal-session-recall/issues/77)).
+- Process-based adopt detection is Linux-only.
 
 ## Data Access
 
-This extension reads the following from `~/.claude/`:
+Read-only access to `~/.claude/`, isolated in `src/claude-dir.ts`:
 
-- **`history.jsonl`** — session history (session ID, project path, first prompt, timestamp)
-- **Directory listing** of `projects/<slug>/` (file names only, to locate session files)
-- **File size** of session JSONL files via `stat()` (content is not read)
+- **`history.jsonl`** — session ID, project path, first prompt, timestamp
+- **`projects/<slug>/` listing** — to locate session files
+- **Session JSONL files** — size/mtime via `stat()`, and the content is **parsed locally** to extract
+  the custom title (`/title`), the first user prompt, and (for adopt) the permission mode.
+  Nothing else from the conversation is used or stored.
 
-This extension does NOT:
+Additionally (adopt, Linux): `/proc/<pid>/{cmdline,cwd,status,task/*/children}` of processes below
+the selected terminal, and `/etc/passwd` to resolve a foreign user ID.
 
-- Write to `~/.claude/` (read-only access)
-- Read authentication tokens or API keys
-- Parse full conversation history
-- Send any data over the network
-- Collect telemetry
-
-### How we enforce this
-
-- All `~/.claude/` access is isolated in a single read-only module (`claude-dir.ts`)
-- CI checks block PRs that introduce write APIs or network calls outside allowed modules
-- The extension is open source — you can audit the code
+The extension does **not** write to `~/.claude/`, read credentials, use the network, or collect telemetry.
 
 ---
 
-## 日本語
+## Magyarul röviden
 
-> 非公式 VSCode 拡張 — Claude Code CLI のセッションを VSCode 再起動後に自動復元
-
-![デモ](art/demo.gif)
-
-![UI 概要](art/ui-overview-ja.png)
-
-### 機能
-
-- ステータスバーにプロジェクトごとのセッション数を表示（live / idle）
-- Quick Pick メニューでセッション管理：新規作成、中断・完了セッションの再開
-- VSCode 再起動時に中断セッションを自動復元
-- ステイルセッションのリセット — ターミナルが消失した "active" エントリを手動クリア
-- 「出力」パネルでの診断ログ（チャンネル: "TS Recall"）でトラブルシューティング
-
-### 前提条件
-
-- Claude Code CLI がインストール済みで PATH に通っていること
-
-### 設定
-
-| 設定 | デフォルト | 説明 |
-|------|-----------|------|
-| claudeResurrect.autoRestore | true | 起動時に中断セッションを自動復元 |
-| claudeResurrect.autoRestoreMaxAge | 24 | 自動復元の最大経過時間（時間） |
-| claudeResurrect.claudePath | "claude" | Claude CLI のパス |
-| claudeResurrect.resumeDialogAction | "summary" | CLI の大セッション resume ダイアログへの対応: `summary`, `full`, `ask` |
-
-### 制限事項
-
-- **追跡できるのは、この拡張経由で起動したセッションのみ。** ステータスバーの "live" カウントや自動復元は、QuickPick メニューまたは自動復元で起動したセッションだけが対象。ターミナルで手動起動した `claude` セッションは "live" として追跡されないため、実行中でも idle として一覧に表示されることがある。
-- **セッションデータの管理は行わない。** CLI が作成したデータを読み取るだけ。会話が発生していないセッションは一覧に表示されない。
-- **読み取り専用。** `~/.claude/` への書き込み・削除は行わない。セッション履歴の管理は Claude CLI 側で行う。
-- **WSL2 ターミナルは完全にはサポートされていない。** WSL2 ではシェル統合（Shell Integration）が正常に発火しない場合があり、シェル準備完了前に復元コマンドが送信されることがある。WSL2 でセッション永続化が必要な場合は tmux 等のターミナルマルチプレクサの利用を推奨。詳細は [#63](https://github.com/orangewk/terminal-session-recall/issues/63) を参照。
-
-### データアクセス
-
-`~/.claude/` から以下を読み取り専用で参照:
-
-- **`history.jsonl`** — セッション履歴（セッション ID、プロジェクトパス、最初のプロンプト、タイムスタンプ）
-- **`projects/<slug>/`** のディレクトリ一覧（ファイル名のみ）
-- **セッション JSONL ファイル**のサイズ（`stat()` のみ、内容は読まない）
-
-この拡張が **行わないこと**:
-
-- `~/.claude/` への書き込み
-- 認証トークン・API キーの参照
-- 会話内容の読み取り
-- ネットワーク通信
-- テレメトリ収集
+Saját fork, helyi `.vsix` telepítéssel. Újdonságok az upstreamhez képest: `claudeArgs`, futtatás más
+felhasználóként (`userName` / `shellWrapper`), presetek webview-szerkesztővel és automatikus indítással,
+futó munkamenet átvétele (adopt), terminál-átnevezés szinkron, működő `autoRestoreMaxAge`,
+CLI-kompatibilitási ellenőrzés (`npm run check:cli`) és CI.
+Fejlesztői szabályok: [CLAUDE.md](CLAUDE.md).
 
 ## License
 
