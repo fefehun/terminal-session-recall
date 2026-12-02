@@ -64,3 +64,36 @@ describe("applyRenameToPresets", () => {
     expect(applyRenameToPresets([{ label: "A", cwd: "/" }], { oldName: "X", newName: "Y" })).toBeUndefined();
   });
 });
+
+describe("presetFromMapping (Save as Preset)", () => {
+  const m = {
+    sessionId: ID, projectPath: "/w/api", terminalName: "[bob] API work",
+    launch: { extraArgs: ["--model", "opus"], userName: "bob" },
+  };
+
+  it("builds a preset from the running session", async () => {
+    const { presetFromMapping } = await import("./preset-utils");
+    expect(presetFromMapping(m, "API", [])).toEqual({
+      kind: "new",
+      preset: { label: "API", cwd: "/w/api", sessionId: ID, args: ["--model", "opus"], terminalName: "API work", userName: "bob" },
+    });
+  });
+
+  it("label = terminal name → no separate terminalName; empty label falls back to it", async () => {
+    const { presetFromMapping } = await import("./preset-utils");
+    const r = presetFromMapping({ sessionId: ID, projectPath: "/w", terminalName: "TS Recall #2" }, "  ", []);
+    expect(r).toEqual({ kind: "new", preset: { label: "TS Recall #2", cwd: "/w", sessionId: ID } });
+  });
+
+  it("returns the existing preset instead of duplicating", async () => {
+    const { presetFromMapping } = await import("./preset-utils");
+    const existing = [{ label: "Old name", cwd: "/w/api", sessionId: ID }];
+    expect(presetFromMapping(m, "API", existing)).toEqual({ kind: "exists", preset: existing[0] });
+  });
+
+  it("suggestPresetLabel strips the [user] prefix (session or global user)", async () => {
+    const { suggestPresetLabel } = await import("./preset-utils");
+    expect(suggestPresetLabel(m)).toBe("API work");
+    expect(suggestPresetLabel({ sessionId: ID, projectPath: "/w", terminalName: "[ann] X" }, "ann")).toBe("X");
+  });
+});

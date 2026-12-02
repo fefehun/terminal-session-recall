@@ -2,7 +2,7 @@
   "name": "terminal-session-recall",
   "displayName": "Terminal Session Recall (fefehun)",
   "description": "Automatically resume Claude Code CLI sessions after VSCode restart",
-  "version": "2.1.2",
+  "version": "2.2.0",
   "publisher": "fefehun",
   "license": "MIT",
   "icon": "art/icon.png",
@@ -91,6 +91,11 @@
         "command": "claudeResurrect.view.resetOrder",
         "title": "Reset Live Order (follow terminal opening order)",
         "icon": "$(list-ordered)"
+      },
+      {
+        "command": "claudeResurrect.view.saveAsPreset",
+        "title": "Save as Preset",
+        "icon": "$(save)"
       }
     ],
     "configuration": {
@@ -277,12 +282,12 @@
       "view/item/context": [
         {
           "command": "claudeResurrect.view.focus",
-          "when": "view == claudeResurrect.sessions && viewItem == live",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^live(\\+preset)?$/",
           "group": "inline@1"
         },
         {
           "command": "claudeResurrect.view.rename",
-          "when": "view == claudeResurrect.sessions && viewItem == live",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^live(\\+preset)?$/",
           "group": "inline@2"
         },
         {
@@ -297,7 +302,7 @@
         },
         {
           "command": "claudeResurrect.view.resume",
-          "when": "view == claudeResurrect.sessions && viewItem =~ /^(resumable|completed|stale)$/",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^(resumable|completed|stale(\\+preset)?)$/",
           "group": "inline@1"
         },
         {
@@ -314,6 +319,16 @@
           "command": "claudeResurrect.view.resetOrder",
           "when": "view == claudeResurrect.sessions && viewItem == group-live && claudeResurrect.liveOrderManual",
           "group": "inline@1"
+        },
+        {
+          "command": "claudeResurrect.view.saveAsPreset",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^(live|stale)$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "claudeResurrect.view.saveAsPreset",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^(live|stale)$/",
+          "group": "1_preset@1"
         }
       ],
       "commandPalette": [
@@ -340,6 +355,10 @@
         {
           "command": "claudeResurrect.view.resetOrder",
           "when": "claudeResurrect.liveOrderManual"
+        },
+        {
+          "command": "claudeResurrect.view.saveAsPreset",
+          "when": "false"
         }
       ]
     }

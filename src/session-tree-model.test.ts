@@ -164,3 +164,18 @@ describe("Live: outside workspace and untracked identity", () => {
     expect(new Set(items.map((i) => i.id)).size).toBe(2);
   });
 });
+
+describe("Live: preset link", () => {
+  it("links a live session to its preset (tooltip + presetLabel)", () => {
+    const t = buildSessionTree(inputs({
+      mappings: [m({ sessionId: id(1), terminalName: "A" }), m({ sessionId: id(2), terminalName: "B" })],
+      openTerminalNames: new Set(["A", "B"]),
+      presets: [{ label: "My A", cwd: "/w", sessionId: id(1) }],
+    }));
+    const [a, b] = group(t, "live").items;
+    expect(a.presetLabel).toBe("My A");
+    expect(a.tooltip).toContain("Preset: `My A`");
+    expect(b.presetLabel).toBeUndefined();
+    expect(b.tooltip).toContain("none — use Save as Preset");
+  });
+});

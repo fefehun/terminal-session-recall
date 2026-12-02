@@ -22,7 +22,7 @@ import { getProcessStartTime } from "./process-check";
 import { planRestore } from "./restore-plan";
 import { isSameOrSubPath, normalizePath } from "./normalize-path";
 import { openPresetsPanel } from "./preset-webview";
-import { applyRenameToPresets, sanitizePresets } from "./preset-utils";
+import { applyRenameToPresets, presetFromMapping, sanitizePresets, suggestPresetLabel } from "./preset-utils";
 import { formatAge, formatSize } from "./format";
 import { SessionTreeProvider, type SessionNode } from "./session-tree";
 import type { GroupModel, TreeInputs } from "./session-tree-model";
@@ -416,6 +416,44 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
         );
       }
     }),
+    // Save a running (Live) session as a preset. Optional 2nd argument: the label (tests / keybindings).
+    vscode.commands.registerCommand("claudeResurrect.view.saveAsPreset", async (node?: SessionNode, labelArg?: unknown) => {
+      if (node?.type !== "item" || !node.item.mapping) return;
+      const m = node.item.mapping;
+      const existing = getSessionPresets();
+      const already = existing.find((p) => p.sessionId === m.sessionId);
+      if (already) {
+        vscode.window.showInformationMessage(
+          `Terminal Session Recall: this session already has the preset "${already.label}".`,
+        );
+        return;
+      }
+      const taken = (v: string): boolean => existing.some((p) => p.label === v.trim());
+      const label = typeof labelArg === "string"
+        ? labelArg
+        : await vscode.window.showInputBox({
+          prompt: `Save session ${m.sessionId.slice(0, 8)} as a preset — name:`,
+          value: suggestPresetLabel(m, getUserName()),
+          validateInput: (v) => (!v.trim() ? "Enter a name" : taken(v) ? "A preset with this name already exists" : undefined),
+        });
+      if (label === undefined) return;
+      if (taken(label)) {
+        vscode.window.showWarningMessage(`Terminal Session Recall: a preset named "${label.trim()}" already exists.`);
+        return;
+      }
+      const result = presetFromMapping(m, label, existing, getUserName());
+      if (result.kind === "exists") return;
+      await savePresets([...existing, result.preset]);
+      // From now on the session is preset-backed: keep its terminal name when restored
+      const current = store.getAll().find((x) => x.sessionId === m.sessionId) ?? m;
+      await store.upsert({ ...current, launch: { ...current.launch, presetLabel: result.preset.label } });
+      log.info(`saveAsPreset: ${m.sessionId.slice(0, 8)} → preset "${result.preset.label}"`);
+      vscode.window.showInformationMessage(
+        `Terminal Session Recall: saved preset "${result.preset.label}" for session ${m.sessionId.slice(0, 8)}.`,
+      );
+      updateStatusBar();
+    }),
+
     vscode.commands.registerCommand("claudeResurrect.view.launchPreset", async (node?: SessionNode) => {
       if (node?.type === "item" && node.item.preset) {
         await launchPreset(store, node.item.preset, updateStatusBar, terminalSessionMap);

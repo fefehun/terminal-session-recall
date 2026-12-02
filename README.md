@@ -12,7 +12,8 @@
 ## Features
 
 - **Sessions sidebar** (own Activity Bar icon, badge = live count) with groups:
-  - **Live** — running tracked sessions, marked `launched` / `preset` / `adopted`, `[user]`; stale entries flagged
+  - **Live** — running tracked sessions, marked `launched` / `preset` / `adopted`, `[user]`; stale entries flagged;
+    **Save as Preset** for sessions that have no preset yet (presets are only created by Adopt, Manage Presets or this button)
   - **Untracked terminals** — open terminals the extension does not track (Linux: shows whether `claude` runs inside) → **Adopt**
   - **Resumable** / **Completed** — interrupted, closed and finished sessions (incl. ones started outside the extension) → **Resume**
   - **Presets** — saved presets, running/auto-launch markers → **Launch**, **Edit**

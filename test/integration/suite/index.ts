@@ -217,6 +217,24 @@ if (PHASE === "1") {
     assert.equal(lastTree.find((g) => g.id === "live")?.description, "custom order");
   });
 
+  test("Save as Preset: a launched Live session gets a preset; saving again does not duplicate", async () => {
+    const item = await waitForTreeItem("Renamed session in Live", "live", (i) => i.label === "Renamed session");
+    assert.equal(item.presetLabel, undefined, "launched session has no preset yet");
+    const sid = item.mapping!.sessionId;
+    await vscode.commands.executeCommand("claudeResurrect.view.saveAsPreset", { type: "item", item }, "renamed preset");
+    const presetsOf = (): { sessionId?: string; label: string; cwd: string }[] =>
+      vscode.workspace.getConfiguration("claudeResurrect").get<{ sessionId?: string; label: string; cwd: string }[]>("sessionPresets", []);
+    await waitFor("preset saved", () => presetsOf().some((p) => p.sessionId === sid && p.label === "renamed preset"));
+    assert.equal(presetsOf().find((p) => p.sessionId === sid)?.cwd, WORKSPACE);
+    const after = await waitForTreeItem("Live item linked to preset", "live",
+      (i) => i.mapping?.sessionId === sid && i.presetLabel === "renamed preset");
+    assert.match(after.description, /^preset · /, "origin is now preset");
+    const count = presetsOf().length;
+    await vscode.commands.executeCommand("claudeResurrect.view.saveAsPreset", { type: "item", item: after }, "duplicate");
+    await sleep(800);
+    assert.equal(presetsOf().length, count, "no duplicate preset");
+  });
+
   const adoptFromSidebar = async (terminalName: string): Promise<void> => {
     const item = await waitForTreeItem(`untracked "${terminalName}"`, "untracked",
       (i) => i.label === terminalName && i.description.includes("claude running"));

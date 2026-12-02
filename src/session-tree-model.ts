@@ -25,6 +25,8 @@ export interface TreeItemModel {
   readonly terminalName?: string;
   /** untracked: shell PID (identifies the terminal even if names repeat) */
   readonly terminalPid?: number;
+  /** live/stale: label of the preset saved for this session (undefined = none → "Save as Preset") */
+  readonly presetLabel?: string;
 }
 
 export interface GroupModel {
@@ -89,6 +91,7 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
   const live: TreeItemModel[] = (input.orderLive ? input.orderLive(activeMappings) : activeMappings)
     .map((m) => {
       const hasTerminal = input.openTerminalNames.has(m.terminalName);
+      const preset = input.presets.find((p) => p.sessionId === m.sessionId);
       const tag = originTag(m);
       const user = m.launch?.userName ? `[${m.launch.userName}]` : "";
       return {
@@ -106,9 +109,11 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
           ["Directory", m.projectPath],
           ["User", m.launch?.userName],
           ["Args", m.launch?.extraArgs?.join(" ")],
+          ["Preset", preset ? preset.label : "none — use Save as Preset"],
           ["Status", hasTerminal ? "running" : "terminal not found (stale — use Reset Stale Sessions)"],
         ]),
         mapping: m,
+        ...(preset ? { presetLabel: preset.label } : {}),
       };
     });
 

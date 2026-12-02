@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0 (fefehun)
+
+- Add: **Save as Preset** on Live items (inline button / context menu, only when the session has no preset yet):
+  turns any running session — also `launched` ones (New Session, Continue, Resume, auto-restore) — into a
+  preset (folder, session ID, args, user, wrapper); asks for a name (default: terminal name); if a preset for
+  the session already exists it says which one instead of duplicating
+- Live tooltip shows the session's preset ("none — use Save as Preset" otherwise)
+
 ## 2.1.2 (fefehun)
 
 - Fix: **several claudes started by name in one folder were adopted with the same session id** and overwrote

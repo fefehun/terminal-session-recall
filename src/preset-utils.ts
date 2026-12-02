@@ -69,3 +69,54 @@ export function applyRenameToPresets(
   };
   return presets.map((q, i) => (i === idx ? updated : q));
 }
+
+/** Minimal shape of a session mapping needed to build a preset (avoids importing extension types) */
+export interface PresetSource {
+  readonly sessionId: string;
+  readonly projectPath: string;
+  readonly terminalName: string;
+  readonly launch?: {
+    readonly extraArgs?: readonly string[];
+    readonly userName?: string;
+    readonly shellWrapper?: string;
+  };
+}
+
+export type PresetFromMapping =
+  | { readonly kind: "exists"; readonly preset: SessionPreset }
+  | { readonly kind: "new"; readonly preset: SessionPreset };
+
+/**
+ * Preset for a running session ("Save as Preset"). If a preset with the same session ID already exists,
+ * return it instead of creating a duplicate.
+ */
+export function presetFromMapping(
+  m: PresetSource,
+  label: string,
+  existing: readonly SessionPreset[],
+  globalUserName?: string,
+): PresetFromMapping {
+  const found = existing.find((p) => p.sessionId === m.sessionId);
+  if (found) return { kind: "exists", preset: found };
+  const userName = m.launch?.userName;
+  const bareTerminal = stripUserPrefix(m.terminalName, userName || globalUserName);
+  const cleanLabel = label.trim() || bareTerminal;
+  const args = m.launch?.extraArgs ?? [];
+  return {
+    kind: "new",
+    preset: {
+      label: cleanLabel,
+      cwd: m.projectPath,
+      sessionId: m.sessionId,
+      ...(args.length > 0 ? { args } : {}),
+      ...(bareTerminal && bareTerminal !== cleanLabel ? { terminalName: bareTerminal } : {}),
+      ...(userName ? { userName } : {}),
+      ...(m.launch?.shellWrapper ? { shellWrapper: m.launch.shellWrapper } : {}),
+    },
+  };
+}
+
+/** Default label suggestion: terminal name without the [user] prefix */
+export function suggestPresetLabel(m: PresetSource, globalUserName?: string): string {
+  return stripUserPrefix(m.terminalName, m.launch?.userName || globalUserName);
+}
