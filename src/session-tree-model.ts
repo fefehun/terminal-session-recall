@@ -6,9 +6,9 @@ import type { SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
 import { formatAge, formatSize } from "./format";
 
-export type GroupId = "live" | "untracked" | "resumable" | "completed" | "presets";
+export type GroupId = "live" | "untracked" | "resumable" | "completed" | "presets" | "all";
 
-export type ItemKind = "live" | "stale" | "untracked" | "resumable" | "completed" | "preset";
+export type ItemKind = "live" | "stale" | "untracked" | "resumable" | "completed" | "preset" | "available" | "adoptable";
 
 export interface TreeItemModel {
   /** Stable, unique id (TreeItem.id) */
@@ -27,6 +27,17 @@ export interface TreeItemModel {
   readonly terminalPid?: number;
   /** live/stale: label of the preset saved for this session (undefined = none → "Save as Preset") */
   readonly presetLabel?: string;
+  /** available / adoptable ("All projects"): the session and its working directory */
+  readonly session?: { readonly sessionId: string; readonly cwd: string; readonly label: string };
+}
+
+/** A project folder under "All projects" */
+export interface ProjectModel {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly tooltip: string;
+  readonly items: readonly TreeItemModel[];
 }
 
 export interface GroupModel {
@@ -35,6 +46,21 @@ export interface GroupModel {
   /** Shown next to the label (e.g. "custom order") */
   readonly description?: string;
   readonly items: readonly TreeItemModel[];
+  /** "all" group: project folders (items is empty) */
+  readonly projects?: readonly ProjectModel[];
+}
+
+/** A startable session for "All projects" (computed by the extension) */
+export interface AllSessionInput {
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly label: string;
+  readonly mtimeMs: number;
+  readonly size: number;
+  /** Runs in an UNTRACKED terminal of this window → Adopt instead of Resume */
+  readonly adoptIn?: { readonly terminalName: string; readonly pid?: number };
+  /** Tracked but not live (inactive/completed) */
+  readonly origin?: string;
 }
 
 export interface UntrackedTerminal {
@@ -67,6 +93,13 @@ export interface TreeInputs {
   readonly liveOrderManual?: boolean;
   /** Tracked session whose directory is outside the workspace folder (still shown in Live) */
   readonly isOutsideWorkspace?: (m: SessionMapping) => boolean;
+  /** Only startable sessions are shown in Resumable / Completed (undefined = no filter) */
+  readonly isStartable?: (projectPath: string, sessionId: string) => boolean;
+  /** "All projects": startable sessions of every project (undefined = group not shown) */
+  readonly allSessions?: readonly AllSessionInput[];
+  /** Still scanning (label hint) */
+  readonly allScanning?: boolean;
+  readonly homeDir?: string;
 }
 
 const short = (id: string): string => id.slice(0, 8);
@@ -132,11 +165,12 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
   }));
 
   // --- Resumable: inactive tracked (with file) + discovered, newest first ---
+  const startable = (projectPath: string, id: string): boolean => !input.isStartable || input.isStartable(projectPath, id);
   const resumableTracked = input.mappings
-    .filter((m) => m.status === "inactive" && input.fileSize(m) > 0)
+    .filter((m) => m.status === "inactive" && input.fileSize(m) > 0 && startable(m.projectPath, m.sessionId))
     .map((m) => ({ lastSeen: m.lastSeen, m }));
   const resumableDiscovered = input.discovered
-    .filter((d) => d.fileSize > 0)
+    .filter((d) => d.fileSize > 0 && startable(d.projectPath, d.sessionId))
     .map((d) => ({ lastSeen: d.lastSeen, d }));
   const resumable: TreeItemModel[] = [...resumableTracked, ...resumableDiscovered]
     .sort(byRecent)
@@ -166,7 +200,7 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
 
   // --- Completed ---
   const completed: TreeItemModel[] = input.mappings
-    .filter((m) => m.status === "completed")
+    .filter((m) => m.status === "completed" && startable(m.projectPath, m.sessionId))
     .slice()
     .sort(byRecent)
     .slice(0, input.limit)
@@ -216,5 +250,58 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
     { id: "resumable", label: `Resumable (${resumable.length})`, items: resumable },
     { id: "completed", label: `Completed (${completed.length})`, items: completed },
     { id: "presets", label: `Presets (${presets.length})`, items: presets },
+    ...(input.allSessions ? [buildAllProjects(input)] : []),
   ];
+}
+
+/** "All projects": startable sessions grouped by working directory, newest project first */
+function buildAllProjects(input: TreeInputs): GroupModel {
+  const sessions = input.allSessions ?? [];
+  const byCwd = new Map<string, AllSessionInput[]>();
+  for (const s of sessions) {
+    const list = byCwd.get(s.cwd) ?? [];
+    list.push(s);
+    byCwd.set(s.cwd, list);
+  }
+  const home = input.homeDir;
+  const pretty = (cwd: string): string => (home && (cwd === home || cwd.startsWith(home + "/")) ? "~" + cwd.slice(home.length) : cwd);
+  const projects: ProjectModel[] = [...byCwd.entries()]
+    .map(([cwd, list]) => ({ cwd, list: [...list].sort((a, b) => b.mtimeMs - a.mtimeMs) }))
+    .sort((a, b) => b.list[0].mtimeMs - a.list[0].mtimeMs)
+    .map(({ cwd, list }) => {
+      const adoptable = list.filter((x) => x.adoptIn).length;
+      return {
+        id: `project:${cwd}`,
+        label: pretty(cwd),
+        description: [`${list.length}`, adoptable ? `${adoptable} adoptable` : "", formatAge(list[0].mtimeMs, input.now)]
+          .filter(Boolean).join(" · "),
+        tooltip: sessionTooltip(pretty(cwd), [["Directory", cwd], ["Startable sessions", String(list.length)]]),
+        items: list.map((x): TreeItemModel => ({
+          id: `all:${x.sessionId}`,
+          kind: x.adoptIn ? "adoptable" : "available",
+          label: x.label,
+          description: [
+            x.adoptIn ? `running in "${x.adoptIn.terminalName}" · adopt` : "",
+            x.origin ?? "",
+            short(x.sessionId),
+            formatSize(x.size),
+            formatAge(x.mtimeMs, input.now),
+          ].filter(Boolean).join(" · "),
+          tooltip: sessionTooltip(x.label, [
+            ["Session", x.sessionId],
+            ["Directory", x.cwd],
+            ["Action", x.adoptIn ? `Adopt — already running in terminal "${x.adoptIn.terminalName}"` : "Resume in a new terminal"],
+          ]),
+          session: { sessionId: x.sessionId, cwd: x.cwd, label: x.label },
+          ...(x.adoptIn ? { terminalName: x.adoptIn.terminalName, ...(x.adoptIn.pid !== undefined ? { terminalPid: x.adoptIn.pid } : {}) } : {}),
+        })),
+      };
+    });
+  return {
+    id: "all",
+    label: `All projects (${sessions.length})`,
+    ...(input.allScanning ? { description: "scanning…" } : {}),
+    items: [],
+    projects,
+  };
 }

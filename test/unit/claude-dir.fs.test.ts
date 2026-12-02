@@ -315,3 +315,76 @@ describe("several config dirs (claudeResurrect.claudeConfigDirs) — two subscri
     expect(getClaudeDirs()).toEqual([path.join(os.homedir(), ".claude"), h.dir]);
   });
 });
+
+describe("all projects: only STARTABLE sessions (claude-context-sync parity)", () => {
+  const D = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const E = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const F = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const G = "abababab-abab-4bab-8bab-abababababab";
+  let realApp: string;
+  let realOther: string;
+  beforeEach(() => {
+    // real, existing project directories (startable sessions need an existing cwd)
+    realApp = fs.mkdtempSync(path.join(path.dirname(h.dir), "proj-app-"));
+    realOther = fs.mkdtempSync(path.join(path.dirname(h.dir), "proj-other-"));
+  });
+  const conv = (cwd: string, prompt = "hello"): object[] => [
+    { type: "permission-mode", permissionMode: "default" },
+    { type: "user", message: { role: "user", content: prompt }, cwd },
+    { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "hi" }] }, cwd },
+  ];
+
+  it("lists startable sessions of every project, with their cwd", async () => {
+    const { listAllSessionFiles, toStartable } = await import("../../src/claude-dir");
+    h.addSession(realApp, A, conv(realApp, "app prompt"));
+    h.addSession(realOther, B, conv(realOther, "other prompt"));
+    const startable = listAllSessionFiles().map(toStartable).filter((x) => x !== undefined);
+    expect(startable.map((s) => [s!.sessionId, s!.cwd, s!.firstPrompt]).sort()).toEqual(
+      [[A, realApp, "app prompt"], [B, realOther, "other prompt"]].sort());
+  });
+
+  it("hides everything that cannot be resumed", async () => {
+    const { listAllSessionFiles, toStartable } = await import("../../src/claude-dir");
+    h.addSession(realApp, A, conv(realApp)); // the only startable one
+    const dir = h.projectDir(realApp);
+    fs.writeFileSync(path.join(dir, `${B}.jsonl`), ""); // empty
+    fs.writeFileSync(path.join(dir, "agent-1234.jsonl"), JSON.stringify(conv(realApp)[1]) + "\n"); // not a UUID
+    h.addSession(realApp, C, [{ type: "custom-title", customTitle: "named, never used" }, { type: "mode", mode: "normal", cwd: realApp }]); // no conversation
+    h.addSession(realApp, D, [{ type: "user", message: { role: "user", content: "no cwd" } }]); // no cwd
+    h.addSession(path.join(realApp, "gone"), E, conv(path.join(realApp, "gone"))); // cwd does not exist
+    fs.writeFileSync(path.join(dir, `${F}.jsonl`), conv(realOther).map((x) => JSON.stringify(x)).join("\n") + "\n"); // wrong folder
+    fs.symlinkSync(path.join(dir, `${A}.jsonl`), path.join(dir, `${G}.jsonl`)); // symlink
+    const ids = listAllSessionFiles().map(toStartable).filter(Boolean).map((s) => s!.sessionId);
+    expect(ids).toEqual([A]);
+  });
+
+  it("isStartableSession for tracked sessions; head cache follows appends", async () => {
+    const { isStartableSession } = await import("../../src/claude-dir");
+    h.addSession(realApp, A, [{ type: "custom-title", customTitle: "x", cwd: realApp }]);
+    expect(isStartableSession(realApp, A)).toBe(false);
+    fs.appendFileSync(path.join(h.projectDir(realApp), `${A}.jsonl`), JSON.stringify(conv(realApp)[1]) + "\n");
+    expect(isStartableSession(realApp, A)).toBe(true);
+    expect(isStartableSession(path.join(realApp, "missing"), A)).toBe(false);
+  });
+
+  it("with two config dirs sharing projects, each session once", async () => {
+    const { setClaudeConfigDirs, listAllSessionFiles } = await import("../../src/claude-dir");
+    const alter = path.join(path.dirname(h.dir), ".claude-alter");
+    fs.mkdirSync(alter);
+    fs.symlinkSync(path.join(h.dir, "projects"), path.join(alter, "projects"));
+    h.addSession(realApp, A, conv(realApp));
+    setClaudeConfigDirs([h.dir, alter]);
+    try {
+      expect(listAllSessionFiles().map((f) => f.sessionId)).toEqual([A]);
+    } finally {
+      setClaudeConfigDirs([]);
+    }
+  });
+
+  it("parseSessionHead", async () => {
+    const { parseSessionHead } = await import("../../src/claude-dir");
+    expect(parseSessionHead(conv("/x", "p").map((x) => JSON.stringify(x)).join("\n")))
+      .toEqual({ cwd: "/x", firstPrompt: "p", hasConversation: true });
+    expect(parseSessionHead('{"type":"mode"}\n{bro')).toEqual({ cwd: undefined, firstPrompt: undefined, hasConversation: false });
+  });
+});

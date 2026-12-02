@@ -32,7 +32,7 @@ function inputs(o: Partial<TreeInputs> = {}): TreeInputs {
 const group = (t: ReturnType<typeof buildSessionTree>, g: string) => t.find((x) => x.id === g)!;
 
 describe("buildSessionTree", () => {
-  it("always returns the five groups in order", () => {
+  it("always returns the five groups in order (All projects only when provided)", () => {
     expect(buildSessionTree(inputs()).map((g) => g.id)).toEqual(["live", "untracked", "resumable", "completed", "presets"]);
   });
 
@@ -177,5 +177,48 @@ describe("Live: preset link", () => {
     expect(a.tooltip).toContain("Preset: `My A`");
     expect(b.presetLabel).toBeUndefined();
     expect(b.tooltip).toContain("none — use Save as Preset");
+  });
+});
+
+describe("All projects", () => {
+  const sess = (o: Partial<import("./session-tree-model").AllSessionInput>) =>
+    ({ sessionId: id(1), cwd: "/home/u/a", label: "x", mtimeMs: NOW, size: 10, ...o });
+
+  it("groups startable sessions by cwd, newest project first, ~ for home", () => {
+    const t = buildSessionTree(inputs({
+      homeDir: "/home/u",
+      allSessions: [
+        sess({ sessionId: id(1), cwd: "/home/u/a", label: "a1", mtimeMs: NOW - 10 }),
+        sess({ sessionId: id(2), cwd: "/srv/b", label: "b1", mtimeMs: NOW }),
+        sess({ sessionId: id(3), cwd: "/home/u/a", label: "a2", mtimeMs: NOW - 5 }),
+      ],
+    }));
+    const all = group(t, "all");
+    expect(all.label).toBe("All projects (3)");
+    expect(all.projects!.map((p) => p.label)).toEqual(["/srv/b", "~/a"]);
+    expect(all.projects![1].items.map((i) => i.label)).toEqual(["a2", "a1"]);
+    expect(all.projects![1].items[0]).toMatchObject({ kind: "available", session: { sessionId: id(3), cwd: "/home/u/a" } });
+  });
+
+  it("a session running in an untracked terminal is adoptable (with the terminal pid)", () => {
+    const t = buildSessionTree(inputs({ allSessions: [sess({ adoptIn: { terminalName: "bash", pid: 42 } })] }));
+    const item = group(t, "all").projects![0].items[0];
+    expect(item).toMatchObject({ kind: "adoptable", terminalPid: 42, terminalName: "bash" });
+    expect(item.description).toContain('running in "bash" · adopt');
+  });
+
+  it("no group without input; scanning hint", () => {
+    expect(buildSessionTree(inputs()).find((g) => g.id === "all")).toBeUndefined();
+    expect(group(buildSessionTree(inputs({ allSessions: [], allScanning: true })), "all").description).toBe("scanning…");
+  });
+
+  it("Resumable / Completed show only startable sessions", () => {
+    const t = buildSessionTree(inputs({
+      mappings: [m({ sessionId: id(1), status: "inactive" }), m({ sessionId: id(2), status: "completed" }), m({ sessionId: id(3), status: "completed" })],
+      discovered: [d({ sessionId: id(7) }), d({ sessionId: id(8) })],
+      isStartable: (_p, sid) => sid === id(1) || sid === id(3) || sid === id(8),
+    }));
+    expect(group(t, "resumable").items.map((i) => i.id).sort()).toEqual([`resumable:${id(1)}`, `resumable:${id(8)}`].sort());
+    expect(group(t, "completed").items.map((i) => i.id)).toEqual([`completed:${id(3)}`]);
   });
 });

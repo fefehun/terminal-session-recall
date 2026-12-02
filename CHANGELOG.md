@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.4.0 (fefehun)
+
+- Add: **All projects** group in the Sessions sidebar — every STARTABLE session of every project of every configured
+  config dir (parity with claude-context-sync's session list), grouped by working directory, no limit:
+  - **Resume** in its own directory, or **Adopt** when it already runs in an untracked terminal of this window
+  - not listed: sessions live in this window (they are under Live) and sessions running elsewhere
+  - built in the background in chunks; file heads cached by size+mtime
+- Only startable sessions are shown anywhere (also Resumable / Completed / menu): a startable session has a
+  conversation, a recorded working directory that exists, and its file lives where `claude --resume` looks for it.
+  Empty files, `agent-*` files, sessions without a conversation, with a deleted or moved directory are hidden.
+- Resume safety: never starts a session that is running; asks first if an unidentifiable claude
+  (`--continue` / plain) runs in the same folder
+
 ## 2.3.0 (fefehun)
 
 - Add: **several Claude config dirs** — `claudeResurrect.claudeConfigDirs` (user/remote settings only), e.g. one

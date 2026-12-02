@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import * as crypto from "node:crypto";
 import * as path from "node:path";
+import * as os from "node:os";
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { SessionStore } from "./session-store";
@@ -8,8 +9,13 @@ import {
   discoverSessions,
   findSessionsByName,
   historyStamp,
+  isStartableSession,
+  listAllSessionFiles,
   listProjectSessions,
+  readSessionDisplayInfoByFile,
   setClaudeConfigDirs,
+  toStartable,
+  type StartableSession,
   isValidSessionId,
   lookupSessionFileSize,
   lookupSessionMtime,
@@ -17,7 +23,7 @@ import {
   readSessionLaunchHints,
   resolveDisplayName,
 } from "./claude-dir";
-import { findRunningClaudeSessionIds, inspectClaudeProcess } from "./process-inspector";
+import { findRunningClaudeSessionIds, inspectClaudeProcess, listClaudeProcesses, type LaunchInfo } from "./process-inspector";
 import { chooseAdoptSession, type AdoptCandidate } from "./adopt-plan";
 import { getProcessStartTime } from "./process-check";
 import { planRestore } from "./restore-plan";
@@ -26,7 +32,7 @@ import { openPresetsPanel } from "./preset-webview";
 import { applyRenameToPresets, presetFromMapping, sanitizePresets, suggestPresetLabel } from "./preset-utils";
 import { formatAge, formatSize } from "./format";
 import { SessionTreeProvider, type SessionNode } from "./session-tree";
-import type { GroupModel, TreeInputs } from "./session-tree-model";
+import type { AllSessionInput, GroupModel, TreeInputs } from "./session-tree-model";
 import { applyDrop, nextSavedOrder, orderLive, sortForRestore, type LiveOrder } from "./session-order";
 import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
@@ -91,6 +97,59 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     log.info(`liveOrder: manual → [${store.getLiveOrder().ids.slice(0, current.length).map((id) => id.slice(0, 8)).join(", ")}]`);
   };
 
+  // --- "All projects": every STARTABLE session of every project (claude-context-sync parity) ---
+  // Scanned in the background in chunks (file heads are cached by size+mtime), at most every 5 s.
+  let allStartable: StartableSession[] | undefined;
+  let allScanning = false;
+  let lastAllScan = 0;
+  const scanAllProjects = async (): Promise<void> => {
+    if (allScanning) return;
+    allScanning = true;
+    try {
+      const files = listAllSessionFiles();
+      const out: StartableSession[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const st = toStartable(files[i]);
+        if (st) out.push(st);
+        if (i % 100 === 99) await new Promise((r) => setImmediate(r)); // keep the extension host responsive
+      }
+      allStartable = out;
+      log.info(`allProjects: ${files.length} session file(s), ${out.length} startable`);
+    } catch (e) {
+      log.warn(`allProjects: scan failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      allScanning = false;
+      lastAllScan = Date.now();
+      tree.refresh();
+    }
+  };
+
+  /** Running claude processes → which sessions run, which run in which untracked terminal */
+  interface RunningInfo {
+    readonly runningIds: Set<string>;
+    /** dirs where a claude runs whose session could not be identified (--continue / plain / ambiguous name) */
+    readonly unknownCwds: Set<string>;
+  }
+  const resolveLaunchId = (cwd: string, launch: LaunchInfo): string | undefined => {
+    if (launch.kind === "id") return launch.sessionId;
+    if (launch.kind === "name") {
+      const ids = findSessionsByName(cwd, launch.name);
+      return ids.length === 1 ? ids[0] : undefined;
+    }
+    return undefined;
+  };
+  const runningInfo = (): RunningInfo => {
+    const runningIds = new Set<string>();
+    const unknownCwds = new Set<string>();
+    for (const p of listClaudeProcesses() ?? []) {
+      const id = resolveLaunchId(p.cwd, p.launch);
+      if (id) runningIds.add(id);
+      else unknownCwds.add(normalizePath(p.cwd));
+    }
+    return { runningIds, unknownCwds };
+  };
+  let lastRunning: RunningInfo = { runningIds: new Set(), unknownCwds: new Set() };
+
   // --- Sidebar: Sessions view ---
   const displayCache = new Map<string, string>();
   let discoveredCache: { key: string; value: readonly DiscoveredSession[] } | undefined;
@@ -103,13 +162,41 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       const trackedIds = new Set(mappings.map((m) => m.sessionId));
       discovered = discoveredCache.value.filter((d) => !trackedIds.has(d.sessionId));
     }
+    const adoptIn = new Map<string, { terminalName: string; pid?: number }>();
     const untrackedTerminals = await Promise.all(
       getUntrackedTerminals(store, terminalSessionMap).map(async (t) => {
-        const pid = await t.processId;
-        const claudeRunning = process.platform === "linux" && pid ? inspectClaudeProcess(pid) !== undefined : undefined;
+        const pid = await withTimeout(t.processId, 1000);
+        const info = process.platform === "linux" && pid ? inspectClaudeProcess(pid) : undefined;
+        if (info) {
+          const id = resolveLaunchId(info.cwd, info.launch);
+          if (id) adoptIn.set(id, { terminalName: t.name, ...(pid ? { pid } : {}) });
+        }
+        const claudeRunning = process.platform === "linux" && pid ? info !== undefined : undefined;
         return { name: t.name, claudeRunning, ...(pid ? { pid } : {}) };
       }),
     );
+
+    // All projects: startable, not live in this window, not running elsewhere (adoptable ones stay)
+    lastRunning = runningInfo();
+    if (!allScanning && Date.now() - lastAllScan > 5000) void scanAllProjects();
+    const openNames = new Set(vscode.window.terminals.map((t) => t.name));
+    const liveHere = new Set(windowMappings().filter((m) => m.status === "active" && openNames.has(m.terminalName)).map((m) => m.sessionId));
+    const statusById = new Map(store.getAll().map((m) => [m.sessionId, m.status]));
+    const allSessions: AllSessionInput[] | undefined = allStartable
+      ?.filter((x) => !liveHere.has(x.sessionId) && (adoptIn.has(x.sessionId) || !lastRunning.runningIds.has(x.sessionId)))
+      .map((x) => {
+        const info = readSessionDisplayInfoByFile(x.file);
+        const status = statusById.get(x.sessionId);
+        return {
+          sessionId: x.sessionId,
+          cwd: x.cwd,
+          label: resolveDisplayName({ ...info, firstPrompt: info.firstPrompt ?? x.firstPrompt }, x.sessionId),
+          mtimeMs: x.mtimeMs,
+          size: x.size,
+          ...(adoptIn.has(x.sessionId) ? { adoptIn: adoptIn.get(x.sessionId)! } : {}),
+          ...(status === "inactive" || status === "completed" ? { origin: status } : {}),
+        };
+      });
     const sizeOf = (m: SessionMapping): number => lookupSessionFileSize(m.projectPath, m.sessionId);
     return {
       mappings,
@@ -133,6 +220,10 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       orderLive: (live) => orderLive(live, vscode.window.terminals.map((t) => t.name), store.getLiveOrder()),
       liveOrderManual: store.getLiveOrder().manual,
       isOutsideWorkspace: (m) => !!projectPath && !isSameOrSubPath(m.projectPath, projectPath),
+      isStartable: isStartableSession,
+      allSessions: allSessions ?? [],
+      allScanning: allStartable === undefined || allScanning,
+      homeDir: os.homedir(),
     };
   };
   const tree = new SessionTreeProvider(buildTreeInputs, reorderLive);
@@ -409,7 +500,34 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     }),
     vscode.commands.registerCommand("claudeResurrect.view.resume", async (node?: SessionNode) => {
       if (node?.type !== "item") return;
-      const { mapping, discovered } = node.item;
+      const { mapping, discovered, session } = node.item;
+      if (session) {
+        // Fresh check right before starting: never start a session that is already running somewhere
+        const now = runningInfo();
+        if (now.runningIds.has(session.sessionId)) {
+          vscode.window.showWarningMessage(
+            `Terminal Session Recall: session ${session.sessionId.slice(0, 8)} is already running — not started again.`,
+          );
+          tree.refresh();
+          return;
+        }
+        if (now.unknownCwds.has(normalizePath(session.cwd))) {
+          const go = await vscode.window.showWarningMessage(
+            `A claude whose session cannot be identified (started with --continue or without a name) is running in ` +
+            `${session.cwd}. If it is this session, resuming would run it twice. Resume anyway?`,
+            { modal: true },
+            "Resume",
+          );
+          if (go !== "Resume") return;
+        }
+        await resumeSession(
+          store,
+          { sessionId: session.sessionId, displayName: session.label, projectPath: session.cwd },
+          updateStatusBar,
+          terminalSessionMap,
+        );
+        return;
+      }
       if (mapping) {
         await resumeMapping(store, mapping, updateStatusBar, terminalSessionMap);
       } else if (discovered) {
@@ -1257,19 +1375,19 @@ async function showQuickPick(
     .filter((m) => m.status === "inactive")
     .sort((a, b) => b.lastSeen - a.lastSeen);
   const completedItems = allByProject
-    .filter((m) => m.status === "completed")
+    .filter((m) => m.status === "completed" && isStartableSession(m.projectPath, m.sessionId))
     .sort((a, b) => b.lastSeen - a.lastSeen);
 
   // Discover sessions from history.jsonl that we don't track
   const discovered = discoverSessions(projectPath);
   const trackedIds = new Set(allByProject.map((m) => m.sessionId));
   const untrackedSessions = discovered.filter(
-    (d) => !trackedIds.has(d.sessionId) && d.fileSize > 0,
+    (d) => !trackedIds.has(d.sessionId) && d.fileSize > 0 && isStartableSession(d.projectPath, d.sessionId),
   );
 
   // Filter out tracked sessions with no conversation data
   const hasFile = (m: SessionMapping): boolean =>
-    lookupSessionFileSize(m.projectPath, m.sessionId) > 0;
+    lookupSessionFileSize(m.projectPath, m.sessionId) > 0 && isStartableSession(m.projectPath, m.sessionId);
 
   // Merge inactive + untracked into resumable, sorted by lastSeen, limited to N
   const merged = [

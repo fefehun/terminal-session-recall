@@ -200,3 +200,35 @@ export function findRunningClaudeSessionIds(procRoot = "/proc"): Set<string> | u
   }
   return ids;
 }
+
+export interface ClaudeProcess {
+  readonly pid: number;
+  readonly cwd: string;
+  readonly launch: LaunchInfo;
+}
+
+/** Every Claude CLI process visible in /proc (Linux), with cwd and launch kind; undefined if unsupported. */
+export function listClaudeProcesses(procRoot = "/proc"): ClaudeProcess[] | undefined {
+  if (process.platform !== "linux" && procRoot === "/proc") return undefined;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(procRoot);
+  } catch {
+    return undefined;
+  }
+  const out: ClaudeProcess[] = [];
+  for (const e of entries) {
+    if (!/^\d+$/.test(e)) continue;
+    const pid = Number(e);
+    const argv = readArgv(pid, procRoot);
+    if (!argv || !isClaudeArgv(argv)) continue;
+    let cwd: string;
+    try {
+      cwd = fs.readlinkSync(path.join(procRoot, e, "cwd"));
+    } catch {
+      continue;
+    }
+    out.push({ pid, cwd, launch: launchFromArgv(argv) });
+  }
+  return out;
+}

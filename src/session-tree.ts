@@ -1,9 +1,12 @@
 import * as vscode from "vscode";
-import { buildSessionTree, type GroupModel, type TreeInputs, type TreeItemModel, type GroupId } from "./session-tree-model";
+import {
+  buildSessionTree, type GroupModel, type TreeInputs, type TreeItemModel, type GroupId, type ProjectModel,
+} from "./session-tree-model";
 
 /** Node of the "Sessions" view: a group header or a session/terminal/preset item */
 export type SessionNode =
   | { readonly type: "group"; readonly group: GroupModel }
+  | { readonly type: "project"; readonly project: ProjectModel }
   | { readonly type: "item"; readonly item: TreeItemModel };
 
 const EXPANDED: ReadonlySet<GroupId> = new Set(["live", "untracked", "presets"]);
@@ -15,6 +18,8 @@ const ICONS: Record<TreeItemModel["kind"], vscode.ThemeIcon> = {
   resumable: new vscode.ThemeIcon("history"),
   completed: new vscode.ThemeIcon("pass"),
   preset: new vscode.ThemeIcon("bookmark"),
+  available: new vscode.ThemeIcon("debug-start"),
+  adoptable: new vscode.ThemeIcon("link", new vscode.ThemeColor("charts.blue")),
 };
 
 const DND_MIME = "application/vnd.code.tree.claudeResurrect.sessions";
@@ -93,17 +98,34 @@ implements vscode.TreeDataProvider<SessionNode>, vscode.TreeDragAndDropControlle
     }
     if (node.type === "group") {
       const fresh = this.tree.find((g) => g.id === node.group.id) ?? node.group;
+      if (fresh.projects) return fresh.projects.map((project) => ({ type: "project", project }));
+      return fresh.items.map((item) => ({ type: "item", item }));
+    }
+    if (node.type === "project") {
+      const all = this.tree.find((g) => g.id === "all");
+      const fresh = all?.projects?.find((p) => p.id === node.project.id) ?? node.project;
       return fresh.items.map((item) => ({ type: "item", item }));
     }
     return [];
   }
 
   getTreeItem(node: SessionNode): vscode.TreeItem {
+    if (node.type === "project") {
+      const p = node.project;
+      const ti = new vscode.TreeItem(p.label, vscode.TreeItemCollapsibleState.Collapsed);
+      ti.id = p.id;
+      ti.description = p.description;
+      ti.tooltip = new vscode.MarkdownString(p.tooltip);
+      ti.iconPath = new vscode.ThemeIcon("folder");
+      ti.contextValue = "project";
+      return ti;
+    }
     if (node.type === "group") {
       const g = node.group;
+      const childCount = g.projects ? g.projects.length : g.items.length;
       const ti = new vscode.TreeItem(
         g.label,
-        g.items.length === 0
+        childCount === 0
           ? vscode.TreeItemCollapsibleState.None
           : EXPANDED.has(g.id)
             ? vscode.TreeItemCollapsibleState.Expanded

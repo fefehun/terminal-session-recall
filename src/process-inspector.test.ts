@@ -11,6 +11,7 @@ import {
   inspectClaudeProcess,
   findRunningClaudeSessionIds,
   launchFromArgv,
+  listClaudeProcesses,
 } from "./process-inspector";
 
 const ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -77,6 +78,10 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
 
   it("returns undefined when no claude below shell", () => {
     expect(inspectClaudeProcess(500, root)).toBeUndefined();
+  });
+
+  it("listClaudeProcesses: claude processes with cwd and launch kind", () => {
+    expect(listClaudeProcesses(root)).toEqual([{ pid: 300, cwd: "/work/app", launch: { kind: "id", sessionId: ID } }]);
   });
 
   it("findRunningClaudeSessionIds lists session ids of claude processes only", () => {

@@ -17,6 +17,9 @@
   - **Untracked terminals** — open terminals the extension does not track (Linux: shows whether `claude` runs inside) → **Adopt**
   - **Resumable** / **Completed** — interrupted, closed and finished sessions (incl. ones started outside the extension) → **Resume**
   - **Presets** — saved presets, running/auto-launch markers → **Launch**, **Edit**
+  - **All projects** — every startable session of every project (all `claudeConfigDirs`), grouped by folder →
+    **Resume**, or **Adopt** if it already runs in an untracked terminal; sessions running elsewhere are hidden.
+    Only sessions that can actually be resumed are shown (anywhere in the view)
   - title bar: New Session, Manage Presets, Refresh; `…`: Adopt, Show Menu, Dump State, Reset Live Order
 - **Live order** — follows the terminal opening order; drag & drop in the Live group for a custom order
   (Reset Live Order to go back). Auto-restore recreates terminals in that order, so after a restart the

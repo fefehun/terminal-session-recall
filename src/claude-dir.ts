@@ -277,11 +277,33 @@ interface TitleInfo {
   aiTitle?: string;
 }
 
+const infoCache = new Map<string, { size: number; mtimeMs: number; info: SessionDisplayInfo }>();
+const CACHE_MAX = 20000;
+
+function cachePut<T>(cache: Map<string, T>, key: string, value: T): void {
+  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
+  cache.set(key, value);
+}
+
 function readSessionFileInfo(filePath: string): SessionDisplayInfo | undefined {
-  let fd: number | undefined;
   try {
     const stat = fs.lstatSync(filePath);
     if (stat.isSymbolicLink()) return undefined;
+    const cacheable = typeof stat.mtimeMs === "number"; // (mocked fs in unit tests has no mtime)
+    const hit = cacheable ? infoCache.get(filePath) : undefined;
+    if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs) return hit.info;
+    const info = readSessionFileInfoUncached(filePath, stat.size);
+    if (info && cacheable) cachePut(infoCache, filePath, { size: stat.size, mtimeMs: stat.mtimeMs, info });
+    return info;
+  } catch {
+    return undefined;
+  }
+}
+
+function readSessionFileInfoUncached(filePath: string, size: number): SessionDisplayInfo | undefined {
+  let fd: number | undefined;
+  try {
+    const stat = { size };
     fd = fs.openSync(filePath, fs.constants.O_RDONLY);
     if (stat.size <= SMALL_FILE_BYTES) {
       return parseSessionDisplayInfo(fs.readFileSync(fd, "utf-8"));
@@ -561,4 +583,150 @@ export function historyStamp(): string {
     })
     .join("|")
     .replace(/^\|*$/, "");
+}
+
+// --- All sessions of all projects (sidebar "All projects") ------------------------------------------
+
+export interface SessionHead {
+  /** Working directory recorded in the session (where `claude --resume` must run) */
+  readonly cwd?: string;
+  readonly firstPrompt?: string;
+  /** At least one user/assistant message → there is a conversation to resume */
+  readonly hasConversation: boolean;
+}
+
+const HEAD_SCAN_BYTES = 64 * 1024;
+const headCache = new Map<string, { size: number; mtimeMs: number; head: SessionHead }>();
+
+/** Parse the head of a session file (pure, exported for tests) */
+export function parseSessionHead(content: string): SessionHead {
+  let cwd: string | undefined;
+  let hasConversation = false;
+  for (const line of content.split("\n")) {
+    if (!line) continue;
+    try {
+      const e = JSON.parse(line) as { type?: string; cwd?: unknown; message?: unknown };
+      if (cwd === undefined && typeof e.cwd === "string" && e.cwd) cwd = e.cwd;
+      if ((e.type === "user" || e.type === "assistant") && e.message) hasConversation = true;
+      if (cwd !== undefined && hasConversation) break;
+    } catch {
+      // partial / malformed line
+    }
+  }
+  const { firstPrompt } = parseSessionDisplayInfo(content);
+  return { cwd, firstPrompt, hasConversation };
+}
+
+/** cwd / first prompt / conversation flag from the first 64 KB of a session file (cached by size+mtime) */
+export function readSessionHead(filePath: string): SessionHead | undefined {
+  let fd: number | undefined;
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) return undefined;
+    const hit = headCache.get(filePath);
+    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.head;
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY);
+    const buf = readRange(fd, 0, HEAD_SCAN_BYTES);
+    let text = buf.toString("utf-8");
+    if (st.size > HEAD_SCAN_BYTES) text = text.slice(0, Math.max(0, text.lastIndexOf("\n")));
+    const head = parseSessionHead(text);
+    cachePut(headCache, filePath, { size: st.size, mtimeMs: st.mtimeMs, head });
+    return head;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export interface SessionFileRef {
+  readonly sessionId: string;
+  readonly file: string;
+  /** Project folder name (slug) under projects/ */
+  readonly folder: string;
+  readonly mtimeMs: number;
+  readonly size: number;
+}
+
+/** Every non-empty, UUID-named session file in every configured config dir (each session once, newest). */
+export function listAllSessionFiles(): SessionFileRef[] {
+  const byId = new Map<string, SessionFileRef>();
+  for (const root of projectsRoots()) {
+    let folders: string[];
+    try {
+      folders = fs.readdirSync(root);
+    } catch {
+      continue;
+    }
+    for (const folder of folders) {
+      const dir = path.join(root, folder);
+      if (!existsAndNotSymlink(dir)) continue;
+      let entries: string[];
+      try {
+        entries = fs.readdirSync(dir);
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.endsWith(".jsonl")) continue;
+        const sessionId = entry.slice(0, -".jsonl".length);
+        if (!isValidSessionId(sessionId)) continue;
+        const file = path.join(dir, entry);
+        try {
+          const st = fs.lstatSync(file);
+          if (st.isSymbolicLink() || !st.isFile() || st.size === 0) continue;
+          const prev = byId.get(sessionId);
+          if (!prev || st.mtimeMs > prev.mtimeMs) byId.set(sessionId, { sessionId, file, folder, mtimeMs: st.mtimeMs, size: st.size });
+        } catch {
+          // skip
+        }
+      }
+    }
+  }
+  return [...byId.values()];
+}
+
+export interface StartableSession extends SessionFileRef {
+  readonly cwd: string;
+  readonly firstPrompt?: string;
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Can `claude --resume <id>` be started for this file? It must contain a conversation, record its cwd,
+ * that directory must exist, and the file must live in projects/<slug(cwd)> (where the CLI looks it up).
+ */
+export function toStartable(ref: SessionFileRef): StartableSession | undefined {
+  const head = readSessionHead(ref.file);
+  if (!head || !head.hasConversation || !head.cwd) return undefined;
+  const slug = head.cwd.replace(/[^a-zA-Z0-9]/g, "-");
+  if (slug.toLowerCase() !== ref.folder.toLowerCase()) return undefined;
+  if (!isDirectory(head.cwd)) return undefined;
+  return { ...ref, cwd: head.cwd, ...(head.firstPrompt ? { firstPrompt: head.firstPrompt } : {}) };
+}
+
+/** Startability of a session known by (projectPath, id) — used to filter Resumable / Completed */
+export function isStartableSession(projectPath: string, sessionId: string): boolean {
+  const file = sessionFilePath(projectPath, sessionId);
+  if (!file || !isDirectory(projectPath)) return false;
+  const head = readSessionHead(file);
+  return !!head && head.hasConversation;
+}
+
+/** Display info by file path (cached) — for sessions found by listAllSessionFiles */
+export function readSessionDisplayInfoByFile(file: string): SessionDisplayInfo {
+  return readSessionFileInfo(file) ?? { customTitle: undefined, firstPrompt: undefined };
 }

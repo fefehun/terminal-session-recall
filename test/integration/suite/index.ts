@@ -4,6 +4,7 @@
  */
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
+import { spawn } from "node:child_process";
 import * as vscode from "vscode";
 import type { SessionMapping } from "../../../src/types";
 import type { GroupModel, TreeItemModel } from "../../../src/session-tree-model";
@@ -37,6 +38,11 @@ const DISTRACTOR_ID = env("TSR_DISTRACTOR_ID");
 const OUTSIDE_ID = env("TSR_OUTSIDE_ID");
 const ALTER_ID = env("TSR_ALTER_ID");
 const NOHIST_ID = env("TSR_NOHIST_ID");
+const OTHER_DIR = env("TSR_OTHER_DIR");
+const OTHER_ID = env("TSR_OTHER_ID");
+const ELSEWHERE_ID = env("TSR_ELSEWHERE_ID");
+const OTHER_NAMED_ID = env("TSR_OTHER_NAMED_ID");
+const NOT_STARTABLE = JSON.parse(env("TSR_NOT_STARTABLE")) as string[];
 
 const readLog = (): FakeRecord[] =>
   fs.existsSync(LOG)
@@ -72,6 +78,23 @@ const ORDER_SET = ["Renamed session", "manual claude", "API preset"];
 const refreshTree = async (): Promise<void> => { lastTree = await api.getSessionTree(); };
 const treeItem = (group: string, pred: (i: TreeItemModel) => boolean): TreeItemModel | undefined =>
   lastTree.find((g) => g.id === group)?.items.find(pred);
+/** Items under "All projects" (all project folders), once the background scan has finished */
+async function allProjectItems(): Promise<TreeItemModel[]> {
+  const end = Date.now() + 20_000;
+  for (;;) {
+    await refreshTree();
+    const all = lastTree.find((g) => g.id === "all");
+    if (all && !all.description) return (all.projects ?? []).flatMap((p) => [...p.items]);
+    if (Date.now() > end) throw new Error("timeout waiting for the All projects scan");
+    await sleep(300);
+  }
+}
+/** Every session id shown anywhere in the tree */
+const allShownIds = (): string[] => lastTree.flatMap((g) => [
+  ...g.items.flatMap((i) => [i.mapping?.sessionId, i.discovered?.sessionId, i.session?.sessionId]),
+  ...(g.projects ?? []).flatMap((p) => p.items.map((i) => i.session?.sessionId)),
+]).filter((x): x is string => !!x);
+
 async function waitForTreeItem(what: string, group: string, pred: (i: TreeItemModel) => boolean): Promise<TreeItemModel> {
   const end = Date.now() + 20_000;
   for (;;) {
@@ -226,6 +249,56 @@ if (PHASE === "1") {
     assert.equal(orphan.label, "orphan-session", "no history anywhere → name from the session file");
     const cfgDirs = vscode.workspace.getConfiguration("claudeResurrect").inspect<string[]>("claudeConfigDirs");
     assert.equal(cfgDirs?.globalValue?.length, 2, "set in the central (user) settings");
+  });
+
+  test("All projects: startable sessions of other projects appear; NOT startable ones appear nowhere", async () => {
+    const items = await allProjectItems();
+    const other = items.find((i) => i.session?.sessionId === OTHER_ID);
+    assert.ok(other, "session of another project listed");
+    assert.equal(other!.kind, "available");
+    assert.equal(other!.session!.cwd, OTHER_DIR);
+    assert.equal(other!.label, "other-agent");
+    const shown = allShownIds();
+    for (const id of NOT_STARTABLE) assert.ok(!shown.includes(id), `not startable ${id.slice(0, 8)} must not be shown`);
+    assert.ok(!items.some((i) => i.label === "subagent"), "agent-*.jsonl must not be shown");
+  });
+
+  test("All projects: a session running ELSEWHERE is hidden; one in an untracked terminal is Adopt", async () => {
+    const bg = spawn(FAKE, ["--resume", ELSEWHERE_ID], {
+      cwd: OTHER_DIR, env: { ...process.env, FAKE_CLAUDE_STAY_MS: "60000" }, detached: true, stdio: "ignore",
+    });
+    try {
+      const term = vscode.window.createTerminal({ name: "other named", cwd: OTHER_DIR });
+      term.sendText(`${FAKE} --resume other-named`);
+      await waitFor("other named running", () => readLog().some((r) => r.argv[1] === "other-named"));
+      const end = Date.now() + 20_000;
+      let items: TreeItemModel[] = [];
+      for (;;) {
+        items = await allProjectItems();
+        const adoptable = items.find((i) => i.session?.sessionId === OTHER_NAMED_ID && i.kind === "adoptable");
+        if (adoptable && !items.some((i) => i.session?.sessionId === ELSEWHERE_ID)) break;
+        if (Date.now() > end) throw new Error(`state not reached: ${JSON.stringify(items.map((i) => [i.label, i.kind]))}`);
+        await sleep(500);
+      }
+      const adoptable = items.find((i) => i.session?.sessionId === OTHER_NAMED_ID)!;
+      assert.equal(adoptable.terminalName, "other named");
+      await vscode.commands.executeCommand("claudeResurrect.view.adopt", { type: "item", item: adoptable });
+      await waitFor("adopted from All projects", () => mapping(OTHER_NAMED_ID)?.terminalName === "other named");
+    } finally {
+      if (bg.pid) try { process.kill(-bg.pid, "SIGKILL"); } catch { /* gone */ }
+    }
+  });
+
+  test("All projects: Resume starts the session in its own directory", async () => {
+    const item = (await allProjectItems()).find((i) => i.session?.sessionId === OTHER_ID)!;
+    await vscode.commands.executeCommand("claudeResurrect.view.resume", { type: "item", item });
+    const rec = await waitFor("resumed from All projects", () => resumes(OTHER_ID)[0]);
+    assert.equal(rec.cwd, OTHER_DIR);
+    const end = Date.now() + 20_000;
+    while ((await allProjectItems()).some((i) => i.session?.sessionId === OTHER_ID)) {
+      if (Date.now() > end) throw new Error("live session is still offered in All projects");
+      await sleep(500);
+    }
   });
 
   test("Save as Preset: a launched Live session gets a preset; saving again does not duplicate", async () => {

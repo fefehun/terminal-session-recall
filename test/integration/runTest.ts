@@ -25,6 +25,17 @@ export const OUTSIDE_ID = "77777777-7777-4777-8777-777777777777";
 export const ALTER_ID = "88888888-8888-4888-8888-888888888888";
 /** Session file in the workspace folder that no history.jsonl mentions */
 export const NOHIST_ID = "99999999-9999-4999-8999-999999999999";
+/** "All projects": sessions of a project that is NOT the workspace */
+export const OTHER_ID = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1";
+export const ELSEWHERE_ID = "a2a2a2a2-a2a2-4a2a-8a2a-a2a2a2a2a2a2";
+export const OTHER_NAMED_ID = "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3";
+/** Not startable → must never be shown */
+export const NOT_STARTABLE: Record<string, string> = {
+  empty: "b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1",
+  noConversation: "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2",
+  missingDir: "b3b3b3b3-b3b3-4b3b-8b3b-b3b3b3b3b3b3",
+  wrongFolder: "b4b4b4b4-b4b4-4b4b-8b4b-b4b4b4b4b4b4",
+};
 
 const slug = (p: string): string => p.replace(/[^a-zA-Z0-9]/g, "-");
 
@@ -70,6 +81,23 @@ async function main(): Promise<void> {
   fs.symlinkSync(path.join(claudeDir, "projects"), path.join(alterDir, "projects"));
   seedSession(claudeDir, workspace, ALTER_ID, undefined, undefined, { dir: alterDir, display: "alter history prompt" });
   seedSession(claudeDir, workspace, NOHIST_ID, "orphan-session", undefined, false);
+  // Another project (not the workspace) with startable and NOT startable session files
+  const otherDir = path.join(sandbox, "other-project");
+  fs.mkdirSync(otherDir, { recursive: true });
+  seedSession(claudeDir, otherDir, OTHER_ID, "other-agent", undefined, false);
+  seedSession(claudeDir, otherDir, ELSEWHERE_ID, "elsewhere-agent", undefined, false);
+  seedSession(claudeDir, otherDir, OTHER_NAMED_ID, "other-named", undefined, false);
+  const otherProj = path.join(claudeDir, "projects", slug(otherDir));
+  fs.writeFileSync(path.join(otherProj, `${NOT_STARTABLE.empty}.jsonl`), "");
+  fs.writeFileSync(path.join(otherProj, "agent-deadbeef.jsonl"),
+    JSON.stringify({ type: "user", message: { role: "user", content: "subagent" }, cwd: otherDir }) + "\n");
+  fs.writeFileSync(path.join(otherProj, `${NOT_STARTABLE.noConversation}.jsonl`),
+    [{ type: "custom-title", customTitle: "never-used" }, { type: "mode", mode: "normal", cwd: otherDir }].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const goneDir = path.join(sandbox, "deleted-project");
+  seedSession(claudeDir, goneDir, NOT_STARTABLE.missingDir, "ghost", undefined, false); // goneDir never created
+  fs.writeFileSync(path.join(otherProj, `${NOT_STARTABLE.wrongFolder}.jsonl`),
+    JSON.stringify({ type: "user", message: { role: "user", content: "moved" }, cwd: workspace }) + "\n");
+
   // Central (user) settings: read both config dirs
   fs.mkdirSync(path.join(userData, "User"), { recursive: true });
   fs.writeFileSync(path.join(userData, "User", "settings.json"),
@@ -147,6 +175,11 @@ async function main(): Promise<void> {
           TSR_OUTSIDE_ID: OUTSIDE_ID,
           TSR_ALTER_ID: ALTER_ID,
           TSR_NOHIST_ID: NOHIST_ID,
+          TSR_OTHER_DIR: otherDir,
+          TSR_OTHER_ID: OTHER_ID,
+          TSR_ELSEWHERE_ID: ELSEWHERE_ID,
+          TSR_OTHER_NAMED_ID: OTHER_NAMED_ID,
+          TSR_NOT_STARTABLE: JSON.stringify(Object.values(NOT_STARTABLE)),
         },
       });
       const gs = path.join(userData, "User/globalStorage");
