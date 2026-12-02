@@ -39,7 +39,10 @@ Integrációs tesztek (valódi VS Code Dockerben, ~3 perc): `npm run test:integr
   tesztmódban memóriában él, ezért a `TSR_TEST_STATE_FILE` kapcsoló fájlba menti (csak tesztben aktív).
 - A valódi gépen csak a `npm run check:cli` olvas (`~/.claude`, csak szerkezetet ír ki).
 
-Kiadás: `/vsix-release` skill (`.claude/skills/vsix-release/`).
+Kiadás: `/vsix-release` skill (`.claude/skills/vsix-release/`) — verziócímke (`vX.Y.Z`) kötelező.
+
+Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉÉ-HH-NN-<téma>.md` fájlba kerül
+(nem ideiglenes helyre). Aktuális: [`docs/planning/2026-12-02-fork-v2.md`](docs/planning/2026-12-02-fork-v2.md).
 
 ## Architektúra
 
