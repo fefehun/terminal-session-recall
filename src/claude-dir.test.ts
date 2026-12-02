@@ -479,3 +479,20 @@ describe("resolveDisplayName", () => {
     )).toBe("aaaaaaaa");
   });
 });
+
+describe("parseLaunchHints", () => {
+  it("infers bypass permissions and model", async () => {
+    const { parseLaunchHints } = await import("./claude-dir");
+    const content = [
+      JSON.stringify({ type: "user", permissionMode: "bypassPermissions" }),
+      JSON.stringify({ model: "opus" }),
+      '{"truncated',
+    ].join("\n");
+    expect(parseLaunchHints(content)).toEqual(["--dangerously-skip-permissions", "--model", "opus"]);
+  });
+
+  it("returns nothing for plain sessions", async () => {
+    const { parseLaunchHints } = await import("./claude-dir");
+    expect(parseLaunchHints(JSON.stringify({ type: "user", permissionMode: "default" }))).toEqual([]);
+  });
+});

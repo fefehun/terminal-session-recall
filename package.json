@@ -46,6 +46,10 @@
       {
         "command": "claudeResurrect.launchPreset",
         "title": "Claude Resurrect: Launch Session Preset"
+      },
+      {
+        "command": "claudeResurrect.adoptSession",
+        "title": "Claude Resurrect: Adopt Running Session"
       }
     ],
     "configuration": {

@@ -1,0 +1,149 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { isValidSessionId } from "./claude-dir";
+
+/**
+ * Linux procfs inspection of a terminal's process tree to find a running Claude CLI.
+ * Does NOT touch ~/.claude/ — that is claude-dir.ts's job (CLAUDE.md rule).
+ */
+
+export interface ClaudeProcessInfo {
+  readonly pid: number;
+  readonly cwd: string;
+  /** Set only if the process runs as a different user than the extension host */
+  readonly userName: string | undefined;
+  /** Session ID from argv (--resume / --session-id), if present */
+  readonly sessionId: string | undefined;
+}
+
+/** Find a Claude CLI process below `shellPid`. Linux only; undefined elsewhere or if none. */
+export function inspectClaudeProcess(shellPid: number, procRoot = "/proc"): ClaudeProcessInfo | undefined {
+  if (process.platform !== "linux" && procRoot === "/proc") return undefined;
+  const pid = findClaudeDescendant(shellPid, procRoot, 0);
+  if (pid === undefined) return undefined;
+
+  let cwd: string;
+  try {
+    cwd = fs.readlinkSync(path.join(procRoot, String(pid), "cwd"));
+  } catch {
+    return undefined;
+  }
+
+  const argv = readArgv(pid, procRoot);
+  return {
+    pid,
+    cwd,
+    userName: readForeignUserName(pid, procRoot),
+    sessionId: argv ? sessionIdFromArgv(argv) : undefined,
+  };
+}
+
+// --- pure helpers (exported for tests) ---
+
+/** Parse /proc/<pid>/task/<tid>/children content */
+export function parseChildPids(content: string): number[] {
+  return content
+    .trim()
+    .split(/\s+/)
+    .map((p) => parseInt(p, 10))
+    .filter((n) => Number.isInteger(n) && n > 0);
+}
+
+/** True if argv belongs to the Claude CLI (native binary, or node running the npm package) */
+export function isClaudeArgv(argv: readonly string[]): boolean {
+  if (argv.length === 0) return false;
+  const base0 = path.basename(argv[0]);
+  if (base0 === "claude") return true;
+  if (base0 === "node" || base0 === "nodejs") {
+    const script = argv[1] ?? "";
+    return path.basename(script) === "claude" || script.includes("@anthropic-ai/claude-code");
+  }
+  return false;
+}
+
+/** Extract --resume / --session-id <uuid> (also --flag=uuid) */
+export function sessionIdFromArgv(argv: readonly string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    for (const flag of ["--resume", "--session-id", "-r"]) {
+      if (a === flag && isValidSessionId(argv[i + 1] ?? "")) return argv[i + 1];
+      if (a.startsWith(flag + "=") && isValidSessionId(a.slice(flag.length + 1))) {
+        return a.slice(flag.length + 1);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Real UID from /proc/<pid>/status content */
+export function parseRealUid(status: string): number | undefined {
+  const line = status.split("\n").find((l) => l.startsWith("Uid:"));
+  if (!line) return undefined;
+  const uid = parseInt(line.slice(4).trim().split(/\s+/)[0], 10);
+  return Number.isInteger(uid) ? uid : undefined;
+}
+
+/** Resolve a UID via /etc/passwd content */
+export function userNameFromPasswd(passwd: string, uid: number): string | undefined {
+  for (const line of passwd.split("\n")) {
+    const parts = line.split(":");
+    if (parts.length > 2 && parts[2] === String(uid)) return parts[0];
+  }
+  return undefined;
+}
+
+// --- procfs access ---
+
+const MAX_DEPTH = 6; // shell → su → bash → claude is depth 3; keep a safety bound
+
+function findClaudeDescendant(pid: number, procRoot: string, depth: number): number | undefined {
+  if (depth > MAX_DEPTH) return undefined;
+  for (const child of childPids(pid, procRoot)) {
+    const argv = readArgv(child, procRoot);
+    if (argv && isClaudeArgv(argv)) return child;
+    const deeper = findClaudeDescendant(child, procRoot, depth + 1);
+    if (deeper !== undefined) return deeper;
+  }
+  return undefined;
+}
+
+function childPids(pid: number, procRoot: string): number[] {
+  const taskDir = path.join(procRoot, String(pid), "task");
+  const out: number[] = [];
+  try {
+    for (const tid of fs.readdirSync(taskDir)) {
+      try {
+        out.push(...parseChildPids(fs.readFileSync(path.join(taskDir, tid, "children"), "utf-8")));
+      } catch {
+        // thread vanished or unreadable
+      }
+    }
+  } catch {
+    // process vanished or not accessible
+  }
+  return out;
+}
+
+function readArgv(pid: number, procRoot: string): string[] | undefined {
+  try {
+    const raw = fs.readFileSync(path.join(procRoot, String(pid), "cmdline"), "utf-8");
+    return raw.split("\0").filter((a) => a.length > 0);
+  } catch {
+    return undefined;
+  }
+}
+
+function readForeignUserName(pid: number, procRoot: string): string | undefined {
+  try {
+    const uid = parseRealUid(fs.readFileSync(path.join(procRoot, String(pid), "status"), "utf-8"));
+    if (uid === undefined || uid === os.userInfo().uid) return undefined;
+    try {
+      return userNameFromPasswd(fs.readFileSync("/etc/passwd", "utf-8"), uid) ?? String(uid);
+    } catch {
+      return String(uid);
+    }
+  } catch {
+    return undefined;
+  }
+}

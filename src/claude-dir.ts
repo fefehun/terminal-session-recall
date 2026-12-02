@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import type { HistoryEntry } from "./types";
-import { normalizePath } from "./normalize-path";
+import { normalizePath, isSameOrSubPath } from "./normalize-path";
 
 /** Resolve the ~/.claude directory */
 export function getClaudeDir(): string {
@@ -26,6 +26,7 @@ export interface SessionDisplayInfo {
 /** Discovered session from history.jsonl */
 export interface DiscoveredSession {
   readonly sessionId: string;
+  readonly projectPath: string; // project path recorded in history.jsonl
   readonly firstPrompt: string;
   readonly customTitle: string | undefined;
   readonly lastSeen: number; // Unix ms timestamp
@@ -38,19 +39,22 @@ export interface DiscoveredSession {
  */
 export function discoverSessions(
   workspacePath: string,
+  options: { readonly includeSubdirs?: boolean } = {},
 ): readonly DiscoveredSession[] {
   const entries = readHistoryEntries();
   const normalizedWorkspace = normalizePath(workspacePath);
-  const projectDir = findProjectDir(workspacePath);
+  const matches = options.includeSubdirs
+    ? (p: string): boolean => isSameOrSubPath(p, workspacePath)
+    : (p: string): boolean => normalizePath(p) === normalizedWorkspace;
 
   // Group by sessionId, keep latest timestamp and first prompt per session
   const sessionMap = new Map<
     string,
-    { firstPrompt: string; lastSeen: number }
+    { firstPrompt: string; lastSeen: number; projectPath: string }
   >();
 
   for (const entry of entries) {
-    if (normalizePath(entry.project) !== normalizedWorkspace) continue;
+    if (typeof entry.project !== "string" || !matches(entry.project)) continue;
     if (!isValidSessionId(entry.sessionId)) continue;
 
     const existing = sessionMap.get(entry.sessionId);
@@ -66,14 +70,22 @@ export function discoverSessions(
       sessionMap.set(entry.sessionId, {
         firstPrompt: entry.display,
         lastSeen: entry.timestamp,
+        projectPath: entry.project,
       });
     }
   }
 
   const sessions: DiscoveredSession[] = [];
+  const projectDirCache = new Map<string, string | undefined>();
+  const projectDirFor = (p: string): string | undefined => {
+    const key = normalizePath(p);
+    if (!projectDirCache.has(key)) projectDirCache.set(key, findProjectDir(p));
+    return projectDirCache.get(key);
+  };
   for (const [sessionId, data] of sessionMap) {
+    const projectDir = projectDirFor(data.projectPath);
     const fileSize = projectDir ? getSessionFileSize(projectDir, sessionId) : 0;
-    const displayInfo = readSessionDisplayInfo(workspacePath, sessionId);
+    const displayInfo = readSessionDisplayInfo(data.projectPath, sessionId);
     sessions.push({ sessionId, ...data, customTitle: displayInfo.customTitle, fileSize });
   }
 
@@ -253,4 +265,89 @@ export function readHistoryEntries(): readonly HistoryEntry[] {
   }
 
   return entries;
+}
+
+/**
+ * Most recently modified session file for a project directory.
+ * Used by "adopt" when the running process does not reveal its session ID.
+ */
+export function findMostRecentSessionId(projectPath: string): string | undefined {
+  const projectDir = findProjectDir(projectPath);
+  if (!projectDir) return undefined;
+  let best: { id: string; mtime: number } | undefined;
+  try {
+    for (const entry of fs.readdirSync(projectDir)) {
+      if (!entry.endsWith(".jsonl")) continue;
+      const id = entry.slice(0, -".jsonl".length);
+      if (!isValidSessionId(id)) continue;
+      try {
+        const stat = fs.lstatSync(path.join(projectDir, entry));
+        if (stat.isSymbolicLink()) continue;
+        if (!best || stat.mtimeMs > best.mtime) best = { id, mtime: stat.mtimeMs };
+      } catch {
+        // skip unreadable entry
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return best?.id;
+}
+
+/** Last modification time (Unix ms) of a session file, 0 if unknown. */
+export function lookupSessionMtime(projectPath: string, sessionId: string): number {
+  if (!isValidSessionId(sessionId)) return 0;
+  const projectDir = findProjectDir(projectPath);
+  if (!projectDir) return 0;
+  try {
+    const stat = fs.lstatSync(path.join(projectDir, `${sessionId}.jsonl`));
+    return stat.isSymbolicLink() ? 0 : stat.mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Infer CLI flags a session was started with from the head of its JSONL file.
+ * (Node rewrites /proc/<pid>/cmdline, so the real argv is not reliably available.)
+ * Reads at most the first 8 KB.
+ */
+export function readSessionLaunchHints(projectPath: string, sessionId: string): string[] {
+  if (!isValidSessionId(sessionId)) return [];
+  const projectDir = findProjectDir(projectPath);
+  if (!projectDir) return [];
+  const filePath = path.join(projectDir, `${sessionId}.jsonl`);
+  try {
+    if (fs.lstatSync(filePath).isSymbolicLink()) return [];
+    const fd = fs.openSync(filePath, fs.constants.O_RDONLY);
+    try {
+      const buf = Buffer.alloc(8192);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      return parseLaunchHints(buf.toString("utf-8", 0, n));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return [];
+  }
+}
+
+/** Pure part of readSessionLaunchHints (exported for tests) */
+export function parseLaunchHints(content: string): string[] {
+  let bypass = false;
+  let model: string | undefined;
+  for (const line of content.split("\n")) {
+    if (!line) continue;
+    try {
+      const entry = JSON.parse(line) as { permissionMode?: unknown; model?: unknown };
+      if (entry.permissionMode === "bypassPermissions") bypass = true;
+      if (model === undefined && typeof entry.model === "string" && entry.model) model = entry.model;
+    } catch {
+      // truncated / malformed line
+    }
+  }
+  return [
+    ...(bypass ? ["--dangerously-skip-permissions"] : []),
+    ...(model ? ["--model", model] : []),
+  ];
 }
