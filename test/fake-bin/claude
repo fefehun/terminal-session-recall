@@ -34,6 +34,7 @@ function writeSession() {
   const i = argv.findIndex((a) => a === "--session-id" || a === "--resume");
   if (i < 0 || !argv[i + 1]) return;
   const id = argv[i + 1];
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) return; // --resume <name>
   const cwd = process.cwd();
   const projDir = path.join(dir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
   fs.mkdirSync(projDir, { recursive: true });

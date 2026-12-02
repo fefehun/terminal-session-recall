@@ -144,3 +144,23 @@ describe("Live ordering hook", () => {
     expect(live.description).toBe("custom order");
   });
 });
+
+describe("Live: outside workspace and untracked identity", () => {
+  it("marks tracked sessions outside the workspace", () => {
+    const t = buildSessionTree(inputs({
+      mappings: [m({ sessionId: id(1), terminalName: "A", projectPath: "/elsewhere" })],
+      openTerminalNames: new Set(["A"]),
+      isOutsideWorkspace: (x) => x.projectPath === "/elsewhere",
+    }));
+    expect(group(t, "live").items[0].description).toContain("outside workspace");
+  });
+
+  it("untracked terminals with the same name stay distinct (by pid)", () => {
+    const t = buildSessionTree(inputs({
+      untrackedTerminals: [{ name: "bash", pid: 11, claudeRunning: true }, { name: "bash", pid: 22, claudeRunning: true }],
+    }));
+    const items = group(t, "untracked").items;
+    expect(items.map((i) => i.terminalPid)).toEqual([11, 22]);
+    expect(new Set(items.map((i) => i.id)).size).toBe(2);
+  });
+});

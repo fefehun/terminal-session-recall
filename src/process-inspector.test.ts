@@ -10,6 +10,7 @@ import {
   userNameFromPasswd,
   inspectClaudeProcess,
   findRunningClaudeSessionIds,
+  launchFromArgv,
 } from "./process-inspector";
 
 const ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -71,7 +72,7 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
 
   it("finds claude grandchild with cwd and session id", () => {
     const info = inspectClaudeProcess(100, root);
-    expect(info).toEqual({ pid: 300, cwd: "/work/app", userName: undefined, sessionId: ID });
+    expect(info).toEqual({ pid: 300, cwd: "/work/app", userName: undefined, sessionId: ID, launch: { kind: "id", sessionId: ID } });
   });
 
   it("returns undefined when no claude below shell", () => {
@@ -80,5 +81,21 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
 
   it("findRunningClaudeSessionIds lists session ids of claude processes only", () => {
     expect([...findRunningClaudeSessionIds(root)!]).toEqual([ID]);
+  });
+});
+
+describe("launchFromArgv", () => {
+  it.each([
+    [["claude", "--resume", ID], { kind: "id", sessionId: ID }],
+    [["claude", "--resume", "innonest-auditor", "--dangerously-skip-permissions"], { kind: "name", name: "innonest-auditor" }],
+    [["claude", "--dangerously-skip-permissions", "--resume", "hgap-qa"], { kind: "name", name: "hgap-qa" }],
+    [["claude", "--resume=x-y"], { kind: "name", name: "x-y" }],
+    [["claude", "--dangerously-skip-permissions", "--name", "case-study"], { kind: "name", name: "case-study" }],
+    [["claude", "--dangerously-skip-permissions", "--continue"], { kind: "continue" }],
+    [["claude", "-c"], { kind: "continue" }],
+    [["claude", "--dangerously-skip-permissions"], { kind: "plain" }],
+    [["claude", "--resume"], { kind: "plain" }],
+  ])("%j", (argv, expected) => {
+    expect(launchFromArgv(argv)).toEqual(expected);
   });
 });

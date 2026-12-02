@@ -58,6 +58,7 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
 | `session-tree-model.ts` | oldalsávos nézet adatmodellje (csoportok, jelölések) — tiszta | ✅ |
 | `session-tree.ts` | oldalsávos nézet TreeDataProvider (vscode) | integrációs |
 | `format.ts` | kor / méret feliratok | ✅ |
+| `adopt-plan.ts` | adopt: melyik munkamenet fut a terminálban (név/ID/kérdés/foglalt) — tiszta | ✅ |
 | `restore-plan.ts` | indításkori döntés: bind (azonos shell-PID) / skip / restore — tiszta | ✅ |
 | `session-order.ts` | Live sorrend: megnyitási sorrend / kézi (drag & drop), restore sorrend — tiszta | ✅ |
 | `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
@@ -79,7 +80,9 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
    új munkamenet → `sendText(buildLaunchCommand(...))`. Ne építs parancsot kézzel.
 9. **Terminálsorrend:** a VS Code nem ad API-t a fülsorrendhez; a `window.terminals` csak megnyitási
    sorrend (kísérlet: `npm run experiment:terminal-order`). Ne építs arra, hogy a panel átrendezése látszik.
-10. **CLI-függés:** ha a CLI formátumára/kapcsolójára építesz, vedd fel a `docs/cli-compatibility.md`
+10. **Munkamenetfájlok olvasása:** soha ne olvasd be egészben (1 GB+ is előfordul) — `claude-dir.ts` darabolt
+    olvasói (eleje: első prompt, vége: címek). Adopt: soha ne „legutóbb módosult fájl” alapján válassz.
+11. **CLI-függés:** ha a CLI formátumára/kapcsolójára építesz, vedd fel a `docs/cli-compatibility.md`
    táblázatába és írj hozzá contract tesztet (`src/cli-contract.test.ts`, `src/__fixtures__/cli-<ver>/`).
 
 ## Munkamódszer

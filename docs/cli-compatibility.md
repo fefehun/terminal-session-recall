@@ -23,6 +23,7 @@ A CLI auto-update-et érdemes kikapcsolni, és tudatosan frissíteni (pl. `claud
 | 4 | Projektmappa slug: `path.replace(/[^a-zA-Z0-9]/g, "-")` | `claude-dir.ts` `findProjectDir` | Fájlméret 0 → „no conversation data” |
 | 5 | Session JSONL: `type:"user"` + `message.content` (string vagy `[{type:"text"}]`) | `parseSessionDisplayInfo` | Első prompt nem jelenik meg |
 | 6 | Session JSONL: `type:"custom-title"` + `customTitle` (`/title`) | `parseSessionDisplayInfo` | Egyedi cím nem jelenik meg |
+| 6b | Session JSONL: `agent-name` + `agentName` (`--name`), `ai-title` + `aiTitle`; a nevek a fájlban ismétlődnek (a végéről olvassuk) | `scanTailForTitles`, `findSessionsByName` | Név szerinti adopt nem találja a munkamenetet → választólista |
 | 7 | Session JSONL: felső szintű `permissionMode` (`bypassPermissions`) | `parseLaunchHints` (adopt) | Adopt nem viszi át a `--dangerously-skip-permissions`-t |
 | 8 | Resume párbeszéd szövege: `Resume from summary` (CLI ≥ 2.1.90) | `extension.ts` `RESUME_DIALOG_PATTERN` | Nagy munkamenet resume-nál a dialógus kézi választást vár |
 | 9 | A CLI folyamat neve `claude` (natív) vagy `node …/@anthropic-ai/claude-code/…` | `process-inspector.ts` `isClaudeArgv` | Adopt procfs-detektálás nem talál semmit (van fallback) |
@@ -31,8 +32,9 @@ A CLI auto-update-et érdemes kikapcsolni, és tudatosan frissíteni (pl. `claud
 
 - A modell **nincs** felső szinten rögzítve a session fájlban (csak `requestedModel` az assistant
   bejegyzésekben), ezért adoptnál nem következtetünk `--model`-re. Állítsd `claudeArgs`-ban vagy a presetben.
-- Új bejegyzéstípus: `ai-title` (automatikus cím). Jelenleg nem használjuk; lehetséges fejlesztés:
-  megjelenítési név sorrend `customTitle > ai-title > első prompt`.
+- `ai-title` (automatikus cím) és `agent-name` (`--name`): 2.1.2 óta használjuk; megjelenítési név sorrend
+  `customTitle > agentName > aiTitle > első prompt`. A név szerinti resume (`--resume <név>`) ezek alapján
+  oldódik fel munkamenet-azonosítóra.
 
 ## Contract tesztek
 

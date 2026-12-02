@@ -15,6 +15,34 @@ export interface ClaudeProcessInfo {
   readonly userName: string | undefined;
   /** Session ID from argv (--resume / --session-id), if present */
   readonly sessionId: string | undefined;
+  /** How claude was started (name / continue / plain) — see launchFromArgv */
+  readonly launch: LaunchInfo;
+}
+
+/** How a claude process was started, as far as argv tells */
+export type LaunchInfo =
+  | { readonly kind: "id"; readonly sessionId: string }
+  /** `--resume <name>` (resume by session name) or `--name <name>` (new named session) */
+  | { readonly kind: "name"; readonly name: string }
+  | { readonly kind: "continue" }
+  | { readonly kind: "plain" };
+
+export function launchFromArgv(argv: readonly string[]): LaunchInfo {
+  const id = sessionIdFromArgv(argv);
+  if (id) return { kind: "id", sessionId: id };
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    const next = argv[i + 1];
+    if ((a === "--resume" || a === "-r") && next && !next.startsWith("-")) return { kind: "name", name: next };
+    if (a.startsWith("--resume=") && a.length > 9) return { kind: "name", name: a.slice(9) };
+  }
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--name" && argv[i + 1]) return { kind: "name", name: argv[i + 1] };
+    if (a.startsWith("--name=") && a.length > 7) return { kind: "name", name: a.slice(7) };
+  }
+  if (argv.includes("--continue") || argv.includes("-c")) return { kind: "continue" };
+  return { kind: "plain" };
 }
 
 /** Find a Claude CLI process below `shellPid`. Linux only; undefined elsewhere or if none. */
@@ -30,12 +58,13 @@ export function inspectClaudeProcess(shellPid: number, procRoot = "/proc"): Clau
     return undefined;
   }
 
-  const argv = readArgv(pid, procRoot);
+  const argv = readArgv(pid, procRoot) ?? [];
   return {
     pid,
     cwd,
     userName: readForeignUserName(pid, procRoot),
-    sessionId: argv ? sessionIdFromArgv(argv) : undefined,
+    sessionId: sessionIdFromArgv(argv),
+    launch: launchFromArgv(argv),
   };
 }
 

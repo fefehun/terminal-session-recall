@@ -30,6 +30,11 @@ const API_DIR = env("TSR_API_DIR");
 const FAKE = env("TSR_FAKE_CLAUDE");
 const PRESET_ID = env("TSR_PRESET_ID");
 const ADOPT_ID = env("TSR_ADOPT_ID");
+const REACT_DIR = env("TSR_REACT_DIR");
+const OUTSIDE_DIR = env("TSR_OUTSIDE_DIR");
+const NAMED = JSON.parse(env("TSR_NAMED")) as Record<string, string>;
+const DISTRACTOR_ID = env("TSR_DISTRACTOR_ID");
+const OUTSIDE_ID = env("TSR_OUTSIDE_ID");
 
 const readLog = (): FakeRecord[] =>
   fs.existsSync(LOG)
@@ -211,6 +216,57 @@ if (PHASE === "1") {
     assert.equal(api.getLiveOrder().manual, true);
     assert.equal(lastTree.find((g) => g.id === "live")?.description, "custom order");
   });
+
+  const adoptFromSidebar = async (terminalName: string): Promise<void> => {
+    const item = await waitForTreeItem(`untracked "${terminalName}"`, "untracked",
+      (i) => i.label === terminalName && i.description.includes("claude running"));
+    await vscode.commands.executeCommand("claudeResurrect.view.adopt", { type: "item", item });
+  };
+  const startNamed = async (terminalName: string, cwd: string, launchName: string): Promise<void> => {
+    const t = vscode.window.createTerminal({ name: terminalName, cwd });
+    t.sendText(`${FAKE} --resume ${launchName}`);
+    await waitFor(`${terminalName} running`, () =>
+      readLog().some((r) => r.argv[0] === "--resume" && r.argv[1] === launchName && r.cwd === cwd));
+  };
+
+  test("REGRESSION: three claudes started by NAME in one folder are adopted with their own ids", async () => {
+    for (const name of Object.keys(NAMED)) await startNamed(name, REACT_DIR, name);
+    for (const name of Object.keys(NAMED)) {
+      await adoptFromSidebar(name);
+      const m = await waitFor(`mapping for ${name}`, () => mapping(NAMED[name]));
+      assert.equal(m.terminalName, name, `${name} must keep its own entry`);
+      assert.equal(m.projectPath, REACT_DIR);
+    }
+    assert.equal(mapping(DISTRACTOR_ID), undefined, "the newest unnamed file must not be picked");
+    const live = await liveLabels();
+    for (const name of Object.keys(NAMED)) assert.ok(live.includes(name), `${name} in Live`);
+    const presets = vscode.workspace.getConfiguration("claudeResurrect").get<{ sessionId?: string; label: string }[]>("sessionPresets", []);
+    for (const [name, id] of Object.entries(NAMED)) {
+      assert.ok(presets.some((p) => p.sessionId === id && p.label === name), `preset for ${name}`);
+    }
+  });
+
+  test("adopting a terminal whose session already belongs to another terminal is refused (no overwrite)", async () => {
+    await startNamed("auditor duplicate", REACT_DIR, "innonest-auditor");
+    await adoptFromSidebar("auditor duplicate");
+    await sleep(1500);
+    assert.equal(mapping(NAMED["innonest-auditor"])?.terminalName, "innonest-auditor", "original entry untouched");
+    assert.ok(!api.getMappings().some((m) => m.terminalName === "auditor duplicate"));
+    await refreshTree();
+    assert.ok(treeItem("untracked", (i) => i.label === "auditor duplicate"), "stays untracked");
+    vscode.window.terminals.find((t) => t.name === "auditor duplicate")?.dispose();
+  });
+
+  test("an adopted session outside the workspace folder is shown in Live (outside workspace)", async () => {
+    await startNamed("outside agent", OUTSIDE_DIR, "outside-agent");
+    await adoptFromSidebar("outside agent");
+    const m = await waitFor("outside mapping", () => mapping(OUTSIDE_ID));
+    assert.equal(m.projectPath, OUTSIDE_DIR);
+    const live = await waitForTreeItem("outside in Live", "live", (i) => i.label === "outside agent");
+    assert.match(live.description, /outside workspace/);
+    await refreshTree();
+    assert.equal(treeItem("untracked", (i) => i.label === "outside agent"), undefined);
+  });
 }
 
 if (PHASE === "2") {
@@ -252,6 +308,14 @@ if (PHASE === "2") {
     const labels = await liveLabels();
     assert.deepEqual(labels.filter((l) => ORDER_SET.includes(l)), ORDER_SET);
     assert.equal(api.getLiveOrder().manual, true);
+  });
+
+  test("after restart: each name-started session is restored with its OWN id", async () => {
+    for (const [name, id] of Object.entries(NAMED)) {
+      await waitFor(`restore ${name}`, () => resumes(id)[0], 30_000);
+      assert.ok(vscode.window.terminals.some((t) => t.name === name), `terminal ${name}`);
+    }
+    assert.equal(resumes(DISTRACTOR_ID).length, 0);
   });
 
   test("Reset Live Order returns to following the terminal order", async () => {

@@ -6,8 +6,9 @@ import { execFileSync } from "node:child_process";
 import { SessionStore } from "./session-store";
 import {
   discoverSessions,
-  findMostRecentSessionId,
+  findSessionsByName,
   historyStamp,
+  listProjectSessions,
   isValidSessionId,
   lookupSessionFileSize,
   lookupSessionMtime,
@@ -16,9 +17,10 @@ import {
   resolveDisplayName,
 } from "./claude-dir";
 import { findRunningClaudeSessionIds, inspectClaudeProcess } from "./process-inspector";
+import { chooseAdoptSession, type AdoptCandidate } from "./adopt-plan";
 import { getProcessStartTime } from "./process-check";
 import { planRestore } from "./restore-plan";
-import { normalizePath } from "./normalize-path";
+import { isSameOrSubPath, normalizePath } from "./normalize-path";
 import { openPresetsPanel } from "./preset-webview";
 import { applyRenameToPresets, sanitizePresets } from "./preset-utils";
 import { formatAge, formatSize } from "./format";
@@ -50,9 +52,25 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   let projectPath = getProjectPath();
   log.info(`activate: projectPath=${projectPath ?? "none"}`);
 
+  /**
+   * Mappings shown for this window: the workspace's sessions + tracked sessions attached to a terminal
+   * of this window even if their directory is outside the workspace (e.g. adopted) — otherwise they
+   * vanished from Untracked without appearing in Live.
+   */
+  const windowMappings = (): SessionMapping[] => {
+    if (!projectPath) return [];
+    const inProject = store.getByProject(projectPath);
+    const ids = new Set(inProject.map((m) => m.sessionId));
+    const openNames = new Set(vscode.window.terminals.map((t) => t.name));
+    const attached = new Set([...terminalSessionMap.values()].map((t) => t.sessionId));
+    const outside = store.getAll().filter((m) =>
+      m.status === "active" && !ids.has(m.sessionId) && (attached.has(m.sessionId) || openNames.has(m.terminalName)));
+    return [...inProject, ...outside];
+  };
+
   // --- Live order (opening order by default, drag & drop → manual) ---
   const orderedLive = (): SessionMapping[] => {
-    const live = projectPath ? store.getByProject(projectPath).filter((m) => m.status === "active") : [];
+    const live = windowMappings().filter((m) => m.status === "active");
     return orderLive(live, vscode.window.terminals.map((t) => t.name), store.getLiveOrder());
   };
   /** Keep the saved order in step with the terminals (automatic) or add newcomers (manual) */
@@ -69,7 +87,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   const displayCache = new Map<string, string>();
   let discoveredCache: { key: string; value: readonly DiscoveredSession[] } | undefined;
   const buildTreeInputs = async (): Promise<TreeInputs> => {
-    const mappings = projectPath ? store.getByProject(projectPath) : [];
+    const mappings = windowMappings();
     let discovered: readonly DiscoveredSession[] = [];
     if (projectPath) {
       const key = `${projectPath}|${historyStamp()}`;
@@ -81,7 +99,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       getUntrackedTerminals(store, terminalSessionMap).map(async (t) => {
         const pid = await t.processId;
         const claudeRunning = process.platform === "linux" && pid ? inspectClaudeProcess(pid) !== undefined : undefined;
-        return { name: t.name, claudeRunning };
+        return { name: t.name, claudeRunning, ...(pid ? { pid } : {}) };
       }),
     );
     const sizeOf = (m: SessionMapping): number => lookupSessionFileSize(m.projectPath, m.sessionId);
@@ -106,6 +124,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       now: Date.now(),
       orderLive: (live) => orderLive(live, vscode.window.terminals.map((t) => t.name), store.getLiveOrder()),
       liveOrderManual: store.getLiveOrder().manual,
+      isOutsideWorkspace: (m) => !!projectPath && !isSameOrSubPath(m.projectPath, projectPath),
     };
   };
   const tree = new SessionTreeProvider(buildTreeInputs, reorderLive);
@@ -152,7 +171,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       statusBar.hide();
       return;
     }
-    const tracked = store.getByProject(projectPath);
+    const tracked = windowMappings();
     const live = tracked.filter((m) => m.status === "active").length;
 
     statusBar.text = `$(terminal) TS Recall: ${live} live`;
@@ -336,10 +355,21 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   }
 
   // --- Sidebar commands (tree item argument) ---
-  const terminalOf = (node: SessionNode | undefined): vscode.Terminal | undefined => {
+  const terminalOf = async (node: SessionNode | undefined): Promise<vscode.Terminal | undefined> => {
     if (node?.type !== "item") return undefined;
-    const name = node.item.mapping?.terminalName ?? node.item.terminalName
-      ?? (node.item.preset ? presetTerminalName(node.item.preset) : undefined);
+    const { item } = node;
+    // Untracked terminals are identified by shell PID (names may repeat), tracked ones by mapping
+    if (item.terminalPid !== undefined) {
+      for (const t of vscode.window.terminals) {
+        if ((await withTimeout(t.processId, 1000)) === item.terminalPid) return t;
+      }
+    }
+    if (item.mapping) {
+      const attached = [...terminalSessionMap].find(([, v]) => v.sessionId === item.mapping!.sessionId)?.[0];
+      if (attached && vscode.window.terminals.includes(attached)) return attached;
+    }
+    const name = item.mapping?.terminalName ?? item.terminalName
+      ?? (item.preset ? presetTerminalName(item.preset) : undefined);
     return name ? vscode.window.terminals.find((t) => t.name === name) : undefined;
   };
   context.subscriptions.push(
@@ -348,20 +378,25 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       await store.setLiveOrder({ manual: false, ids: store.getLiveOrder().ids });
       updateStatusBar();
     }),
-    vscode.commands.registerCommand("claudeResurrect.view.focus", (node?: SessionNode) => {
-      const t = terminalOf(node);
+    vscode.commands.registerCommand("claudeResurrect.view.focus", async (node?: SessionNode) => {
+      const t = await terminalOf(node);
       if (t) t.show();
       else vscode.window.showWarningMessage("Terminal Session Recall: Terminal not found. It may have been closed.");
     }),
     vscode.commands.registerCommand("claudeResurrect.view.rename", async (node?: SessionNode) => {
-      const t = terminalOf(node);
+      const t = await terminalOf(node);
       if (!t) return;
       t.show();
       await vscode.commands.executeCommand("workbench.action.terminal.rename");
     }),
     vscode.commands.registerCommand("claudeResurrect.view.adopt", async (node?: SessionNode) => {
       if (!projectPath) return;
-      await adoptSession(store, projectPath, updateStatusBar, terminalSessionMap, terminalOf(node));
+      const t = await terminalOf(node);
+      if (!t) {
+        vscode.window.showWarningMessage("Terminal Session Recall: that terminal is no longer open.");
+        return;
+      }
+      await adoptSession(store, projectPath, updateStatusBar, terminalSessionMap, t);
     }),
     vscode.commands.registerCommand("claudeResurrect.view.resume", async (node?: SessionNode) => {
       if (node?.type !== "item") return;
@@ -960,58 +995,123 @@ interface AdoptTarget {
   readonly sessionId: string;
   readonly projectPath: string;
   readonly userName?: string;
+  /** Why this session was chosen (shown to the user and logged) */
+  readonly reason: string;
 }
 
-/** Work out which session runs in a terminal: procfs first, then history.jsonl + user choice */
+/** sessionId → name of another OPEN terminal it is attached to (those must never be overwritten) */
+function attachedElsewhere(
+  store: SessionStore,
+  terminalSessionMap: TerminalSessionMap,
+  except: vscode.Terminal,
+): Map<string, string> {
+  const taken = new Map<string, string>();
+  for (const [t, tracked] of terminalSessionMap) {
+    if (t !== except && vscode.window.terminals.includes(t)) taken.set(tracked.sessionId, t.name);
+  }
+  const openNames = new Set(vscode.window.terminals.filter((t) => t !== except).map((t) => t.name));
+  for (const m of store.getAll()) {
+    if (m.status === "active" && openNames.has(m.terminalName) && !taken.has(m.sessionId)) taken.set(m.sessionId, m.terminalName);
+  }
+  return taken;
+}
+
+/** Work out which session runs in a terminal (see adopt-plan.ts); undefined = cancelled / impossible */
 async function resolveAdoptTarget(
   store: SessionStore,
   terminal: vscode.Terminal,
   workspacePath: string,
+  terminalSessionMap: TerminalSessionMap,
 ): Promise<AdoptTarget | undefined> {
-  const shellPid = await terminal.processId;
-  if (shellPid) {
-    const info = inspectClaudeProcess(shellPid);
-    if (info) {
-      const sessionId = info.sessionId ?? findMostRecentSessionId(info.cwd);
-      log.info(`adopt: procfs pid=${info.pid} cwd=${info.cwd} user=${info.userName ?? "-"} session=${sessionId?.slice(0, 8) ?? "?"}`);
-      if (sessionId) return { sessionId, projectPath: info.cwd, userName: info.userName };
-    } else {
-      log.info("adopt: no claude process found via procfs (or not Linux), falling back to history");
+  const shellPid = await withTimeout(terminal.processId, 3000);
+  const info = shellPid ? inspectClaudeProcess(shellPid) : undefined;
+  const cwd = info?.cwd ?? terminal.shellIntegration?.cwd?.fsPath;
+  if (info) {
+    log.info(`adopt: procfs pid=${info.pid} cwd=${info.cwd} user=${info.userName ?? "-"} launch=${JSON.stringify(info.launch)}`);
+  } else {
+    log.info(`adopt: no claude process found via /proc (or not Linux); terminal cwd=${cwd ?? "?"}`);
+  }
+
+  // Candidates: session files of the claude's folder, or (no folder known) history sessions
+  let candidates: AdoptCandidate[];
+  if (cwd) {
+    candidates = listProjectSessions(cwd).slice(0, 30).map((f) => ({
+      sessionId: f.sessionId,
+      projectPath: cwd,
+      label: resolveDisplayName(readSessionDisplayInfo(cwd, f.sessionId), f.sessionId),
+      mtimeMs: f.mtimeMs,
+      size: f.size,
+    }));
+  } else {
+    candidates = discoverSessions(workspacePath, { includeSubdirs: true })
+      .filter((d) => d.fileSize > 0)
+      .slice(0, 30)
+      .map((d) => ({
+        sessionId: d.sessionId,
+        projectPath: d.projectPath,
+        label: d.customTitle ?? d.firstPrompt.slice(0, 50),
+        mtimeMs: d.lastSeen,
+        size: d.fileSize,
+      }));
+  }
+  const byName = info?.launch.kind === "name" && cwd ? findSessionsByName(cwd, info.launch.name) : [];
+  const takenBy = attachedElsewhere(store, terminalSessionMap, terminal);
+  const choice = chooseAdoptSession({ launch: info?.launch, byName, candidates, takenBy });
+  const target = (sessionId: string, projectPath: string, reason: string): AdoptTarget =>
+    ({ sessionId, projectPath, reason, ...(info?.userName ? { userName: info.userName } : {}) });
+
+  switch (choice.kind) {
+    case "auto": {
+      const c = candidates.find((x) => x.sessionId === choice.sessionId);
+      return target(choice.sessionId, c?.projectPath ?? cwd ?? workspacePath, choice.reason);
+    }
+    case "taken":
+      vscode.window.showWarningMessage(
+        `Terminal Session Recall: session ${choice.sessionId.slice(0, 8)} already belongs to the open terminal ` +
+        `"${choice.takenBy}" — not adopted, nothing changed.`,
+      );
+      return undefined;
+    case "ask": {
+      const picked = await vscode.window.showQuickPick(
+        choice.candidates.map((c) => ({
+          label: `${c.takenBy ? "$(lock) " : ""}${c.label}`,
+          description: [
+            c.sessionId.slice(0, 8),
+            formatSize(c.size),
+            formatAge(c.mtimeMs),
+            c.takenBy ? `already in "${c.takenBy}"` : "",
+          ].filter(Boolean).join(" · "),
+          detail: c.projectPath,
+          candidate: c,
+        })),
+        { placeHolder: `Which session runs in "${terminal.name}"? (${choice.reason})` },
+      );
+      if (!picked) return undefined;
+      if (picked.candidate.takenBy) {
+        vscode.window.showWarningMessage(
+          `Terminal Session Recall: that session already belongs to "${picked.candidate.takenBy}" — not adopted.`,
+        );
+        return undefined;
+      }
+      return target(picked.candidate.sessionId, picked.candidate.projectPath, "chosen by you");
+    }
+    case "none": {
+      const manual = await vscode.window.showInputBox({
+        prompt: `No session files found for "${terminal.name}". Enter the session ID manually:`,
+        placeHolder: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+        validateInput: (v) => (isValidSessionId(v.trim()) ? undefined : "Not a valid session ID"),
+      });
+      if (!manual) return undefined;
+      const id = manual.trim();
+      if (takenBy.has(id)) {
+        vscode.window.showWarningMessage(
+          `Terminal Session Recall: that session already belongs to "${takenBy.get(id)}" — not adopted.`,
+        );
+        return undefined;
+      }
+      return target(id, cwd ?? workspacePath, "entered manually");
     }
   }
-
-  const trackedIds = new Set(store.getByProject(workspacePath).map((m) => m.sessionId));
-  const candidates = discoverSessions(workspacePath, { includeSubdirs: true })
-    .filter((d) => !trackedIds.has(d.sessionId) && d.fileSize > 0);
-  const terminalCwd = terminal.shellIntegration?.cwd?.fsPath;
-  const sameCwd = terminalCwd
-    ? candidates.filter((d) => normalizePath(d.projectPath) === normalizePath(terminalCwd))
-    : [];
-
-  if (sameCwd.length === 1) {
-    return { sessionId: sameCwd[0].sessionId, projectPath: sameCwd[0].projectPath };
-  }
-
-  const pool = sameCwd.length > 0 ? sameCwd : candidates;
-  if (pool.length === 0) {
-    const manual = await vscode.window.showInputBox({
-      prompt: "No untracked sessions found. Enter the session ID manually:",
-      placeHolder: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-      validateInput: (v) => (isValidSessionId(v.trim()) ? undefined : "Not a valid session ID"),
-    });
-    return manual ? { sessionId: manual.trim(), projectPath: terminalCwd ?? workspacePath } : undefined;
-  }
-
-  const picked = await vscode.window.showQuickPick(
-    pool.slice(0, 30).map((d) => ({
-      label: d.customTitle ?? d.firstPrompt.slice(0, 50),
-      description: [d.sessionId.slice(0, 8), formatSize(d.fileSize), formatAge(d.lastSeen)].filter(Boolean).join(" · "),
-      detail: d.projectPath,
-      session: d,
-    })),
-    { placeHolder: `Which session runs in "${terminal.name}"?` },
-  );
-  return picked ? { sessionId: picked.session.sessionId, projectPath: picked.session.projectPath } : undefined;
 }
 
 /** Open terminals the extension does not track */
@@ -1044,8 +1144,12 @@ async function adoptSession(
     ))?.terminal;
   if (!pickedTerminal) return;
 
-  const target = await resolveAdoptTarget(store, pickedTerminal, workspacePath);
-  if (!target) return;
+  const target = await resolveAdoptTarget(store, pickedTerminal, workspacePath, terminalSessionMap);
+  if (!target) {
+    log.info(`adopt: "${pickedTerminal.name}" — cancelled / not adopted`);
+    vscode.window.setStatusBarMessage(`Terminal Session Recall: "${pickedTerminal.name}" not adopted.`, 5000);
+    return;
+  }
 
   const extraArgs = readSessionLaunchHints(target.projectPath, target.sessionId);
   const launch: LaunchParams = {
@@ -1067,12 +1171,13 @@ async function adoptSession(
     ...(proc ?? {}),
   });
   terminalSessionMap.set(pickedTerminal, { sessionId: target.sessionId, projectPath: target.projectPath });
-  log.info(`adopt: "${pickedTerminal.name}" → ${target.sessionId.slice(0, 8)} args=[${extraArgs.join(" ")}]`);
+  log.info(`adopt: "${pickedTerminal.name}" → ${target.sessionId.slice(0, 8)} (${target.reason}) args=[${extraArgs.join(" ")}]`);
 
   // Also save as a preset (so it can be relaunched / auto-launched later), unless one exists
   const presets = getSessionPresets();
-  let presetNote = "";
-  if (!presets.some((p) => p.sessionId === target.sessionId)) {
+  const existingPreset = presets.find((p) => p.sessionId === target.sessionId);
+  let presetNote = existingPreset ? ` — preset "${existingPreset.label}" already exists for it` : "";
+  if (!existingPreset) {
     const preset: SessionPreset = {
       label: pickedTerminal.name,
       cwd: target.projectPath,
@@ -1086,7 +1191,8 @@ async function adoptSession(
 
   onUpdate();
   vscode.window.showInformationMessage(
-    `Terminal Session Recall: Adopted session ${target.sessionId.slice(0, 8)}${presetNote}.`,
+    `Terminal Session Recall: Adopted "${pickedTerminal.name}" → session ${target.sessionId.slice(0, 8)} ` +
+    `(${target.reason})${presetNote}.`,
   );
 }
 

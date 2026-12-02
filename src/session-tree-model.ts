@@ -23,6 +23,8 @@ export interface TreeItemModel {
   readonly preset?: SessionPreset;
   /** untracked: terminal name */
   readonly terminalName?: string;
+  /** untracked: shell PID (identifies the terminal even if names repeat) */
+  readonly terminalPid?: number;
 }
 
 export interface GroupModel {
@@ -35,6 +37,7 @@ export interface GroupModel {
 
 export interface UntrackedTerminal {
   readonly name: string;
+  readonly pid?: number;
   /** true/false if known (Linux /proc), undefined if unknown */
   readonly claudeRunning: boolean | undefined;
 }
@@ -60,6 +63,8 @@ export interface TreeInputs {
   readonly orderLive?: (live: readonly SessionMapping[]) => readonly SessionMapping[];
   /** The Live order was set by drag & drop */
   readonly liveOrderManual?: boolean;
+  /** Tracked session whose directory is outside the workspace folder (still shown in Live) */
+  readonly isOutsideWorkspace?: (m: SessionMapping) => boolean;
 }
 
 const short = (id: string): string => id.slice(0, 8);
@@ -90,7 +95,11 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
         id: `live:${m.sessionId}`,
         kind: hasTerminal ? "live" : "stale",
         label: m.terminalName,
-        description: [tag, user, short(m.sessionId), hasTerminal ? "" : "no terminal"].filter(Boolean).join(" · "),
+        description: [
+          tag, user, short(m.sessionId),
+          input.isOutsideWorkspace?.(m) ? "outside workspace" : "",
+          hasTerminal ? "" : "no terminal",
+        ].filter(Boolean).join(" · "),
         tooltip: sessionTooltip(m.terminalName, [
           ["Session", m.sessionId],
           ["Origin", tag],
@@ -104,8 +113,8 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
     });
 
   // --- Untracked terminals ---
-  const untracked: TreeItemModel[] = input.untrackedTerminals.map((t) => ({
-    id: `untracked:${t.name}`,
+  const untracked: TreeItemModel[] = input.untrackedTerminals.map((t, i) => ({
+    id: `untracked:${t.pid ?? `i${i}`}:${t.name}`,
     kind: "untracked",
     label: t.name,
     description: t.claudeRunning === true ? "claude running · adopt?" : t.claudeRunning === false ? "no claude detected" : "",
@@ -114,6 +123,7 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
       ["Claude", t.claudeRunning === undefined ? "unknown (process detection is Linux-only)" : t.claudeRunning ? "running" : "not detected"],
     ]),
     terminalName: t.name,
+    ...(t.pid !== undefined ? { terminalPid: t.pid } : {}),
   }));
 
   // --- Resumable: inactive tracked (with file) + discovered, newest first ---

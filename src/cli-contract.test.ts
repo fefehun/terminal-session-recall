@@ -32,6 +32,8 @@ describe.each(versions)("Claude CLI format contract (%s)", (version) => {
     const info = parseSessionDisplayInfo(read("session.jsonl"));
     expect(info.customTitle).toBe("login bugfix");
     expect(info.firstPrompt).toBe("Fix the login bug please");
+    expect(info.agentName).toBe("login bugfix"); // --name
+    expect(info.aiTitle).toBe("Fix login bug");
   });
 
   it("session JSONL exposes permissionMode for adopt", () => {

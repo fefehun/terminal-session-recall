@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.1.2 (fefehun)
+
+- Fix: **several claudes started by name in one folder were adopted with the same session id** and overwrote
+  each other's Live entry (only one preset, terminals vanished from Untracked without appearing in Live).
+  - `--resume <name>` / `--name <name>` are resolved to the exact session via the session files'
+    `custom-title` / `agent-name` entries (`findSessionsByName`)
+  - a session already attached to another open terminal is never overwritten (warning, nothing changes)
+  - `--continue` / plain `claude` with several candidates → you choose (attached ones are marked 🔒);
+    no more blind "most recently modified file"
+  - clear feedback: chosen session + reason, "preset already exists", "not adopted"
+  - decision logic in `adopt-plan.ts` (+ tests)
+- Fix: tracked sessions outside the workspace folder (e.g. adopted) are shown in Live, marked "outside workspace"
+- Fix: the sidebar Adopt button identifies the terminal by shell PID (terminals with the same name)
+- Perf: session files are read in chunks — first prompt from the start, titles from the end — instead of
+  reading whole files (1 GB+ files seen in the field; >512 MB could not be read at all)
+- Display name: custom title > `--name` > AI title > first prompt
+
 ## 2.1.1 (fefehun)
 
 - Fix: **a running session was restored a second time after reinstalling/reloading the extension**

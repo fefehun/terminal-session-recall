@@ -13,14 +13,25 @@ const REPO = path.resolve(__dirname, "..");
 const FAKE_CLAUDE = path.join(REPO, "test/fake-bin/claude");
 export const PRESET_ID = "11111111-1111-4111-8111-111111111111";
 export const ADOPT_ID = "22222222-2222-4222-8222-222222222222";
+/** Named sessions in ONE folder (regression: all got the same id) + a newer unnamed distractor */
+export const NAMED: Record<string, string> = {
+  "innonest-auditor": "33333333-3333-4333-8333-333333333333",
+  "innonest-frontend-developer": "44444444-4444-4444-8444-444444444444",
+  "innonest-frontend-leader": "55555555-5555-4555-8555-555555555555",
+};
+export const DISTRACTOR_ID = "66666666-6666-4666-8666-666666666666";
+export const OUTSIDE_ID = "77777777-7777-4777-8777-777777777777";
 
 const slug = (p: string): string => p.replace(/[^a-zA-Z0-9]/g, "-");
 
-function seedSession(claudeDir: string, cwd: string, id: string): void {
+function seedSession(claudeDir: string, cwd: string, id: string, name?: string, mtimeMs?: number): void {
   const d = path.join(claudeDir, "projects", slug(cwd));
   fs.mkdirSync(d, { recursive: true });
-  fs.writeFileSync(path.join(d, `${id}.jsonl`),
-    JSON.stringify({ type: "user", message: { role: "user", content: `seed ${id.slice(0, 8)}` }, sessionId: id, cwd }) + "\n");
+  const file = path.join(d, `${id}.jsonl`);
+  const lines = [{ type: "user", message: { role: "user", content: `seed ${id.slice(0, 8)}` }, sessionId: id, cwd }];
+  if (name) lines.push({ type: "custom-title", customTitle: name, sessionId: id } as never, { type: "agent-name", agentName: name, sessionId: id } as never);
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  if (mtimeMs) fs.utimesSync(file, new Date(mtimeMs), new Date(mtimeMs));
   fs.appendFileSync(path.join(claudeDir, "history.jsonl"),
     JSON.stringify({ display: `seed ${id.slice(0, 8)}`, pastedContents: {}, timestamp: Date.now(), project: cwd, sessionId: id }) + "\n");
 }
@@ -39,6 +50,14 @@ async function main(): Promise<void> {
   }
   seedSession(claudeDir, apiDir, PRESET_ID);
   seedSession(claudeDir, workspace, ADOPT_ID);
+  const reactDir = path.join(workspace, "react");
+  const outsideDir = path.join(sandbox, "outside-project");
+  fs.mkdirSync(reactDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+  let t = Date.now() - 3_600_000;
+  for (const [name, id] of Object.entries(NAMED)) seedSession(claudeDir, reactDir, id, name, (t += 60_000));
+  seedSession(claudeDir, reactDir, DISTRACTOR_ID, undefined, Date.now()); // newest file of the folder
+  seedSession(claudeDir, outsideDir, OUTSIDE_ID, "outside-agent");
 
   const writeSettings = (log: string): void => {
     const termEnv = {
@@ -105,6 +124,11 @@ async function main(): Promise<void> {
           TSR_FAKE_CLAUDE: FAKE_CLAUDE,
           TSR_PRESET_ID: PRESET_ID,
           TSR_ADOPT_ID: ADOPT_ID,
+          TSR_REACT_DIR: reactDir,
+          TSR_OUTSIDE_DIR: outsideDir,
+          TSR_NAMED: JSON.stringify(NAMED),
+          TSR_DISTRACTOR_ID: DISTRACTOR_ID,
+          TSR_OUTSIDE_ID: OUTSIDE_ID,
         },
       });
       const gs = path.join(userData, "User/globalStorage");

@@ -139,3 +139,73 @@ describe("historyStamp", () => {
     expect(historyStamp()).not.toBe(s1);
   });
 });
+
+describe("large session files are read in chunks (head + tail)", () => {
+  const filler = (n: number): object[] =>
+    Array.from({ length: n }, (_, i) => ({ type: "assistant", message: { content: [{ type: "text", text: `x${i} `.repeat(40) }] } }));
+
+  it("first prompt from the start, latest title from the end of a >2 MB file", async () => {
+    const { readSessionDisplayInfo, resolveDisplayName } = await import("../../src/claude-dir");
+    const f = h.addSession(APP, A, [
+      userEntry("the very first prompt"),
+      { type: "custom-title", customTitle: "old name" },
+      ...filler(20000),
+      { type: "ai-title", aiTitle: "Generated title" },
+      { type: "custom-title", customTitle: "current name" },
+      { type: "agent-name", agentName: "current name" },
+      ...filler(50),
+    ]);
+    expect(fs.statSync(f).size).toBeGreaterThan(2 * 1024 * 1024);
+    const info = readSessionDisplayInfo(APP, A);
+    expect(info).toMatchObject({ firstPrompt: "the very first prompt", customTitle: "current name", agentName: "current name", aiTitle: "Generated title" });
+    expect(resolveDisplayName(info, A)).toBe("current name");
+  });
+
+  it("survives a single multi-megabyte line between the titles and the end", async () => {
+    const { readSessionDisplayInfo } = await import("../../src/claude-dir");
+    const huge = { type: "user", message: { content: [{ type: "tool_result", content: "y".repeat(5 * 1024 * 1024) }] } };
+    h.addSession(APP, B, [userEntry("p"), { type: "custom-title", customTitle: "before huge" }, huge]);
+    expect(readSessionDisplayInfo(APP, B).customTitle).toBe("before huge");
+  });
+
+  it("aiTitle is used when there is no custom title", async () => {
+    const { readSessionDisplayInfo, resolveDisplayName } = await import("../../src/claude-dir");
+    h.addSession(APP, C, [userEntry("prompt text"), ...filler(15000), { type: "ai-title", aiTitle: "Auto" }]);
+    expect(resolveDisplayName(readSessionDisplayInfo(APP, C), C)).toBe("Auto");
+  });
+});
+
+describe("findSessionsByName / listProjectSessions (claude --resume <name>)", () => {
+  it("maps a session name to its id, using the latest name (renames)", async () => {
+    const { findSessionsByName } = await import("../../src/claude-dir");
+    h.addSession(APP, A, [userEntry("a"), { type: "custom-title", customTitle: "auditor" }, { type: "agent-name", agentName: "auditor" }]);
+    h.addSession(APP, B, [userEntry("b"), { type: "custom-title", customTitle: "developer" }]);
+    h.addSession(APP, C, [userEntry("c"), { type: "custom-title", customTitle: "auditor" }, { type: "custom-title", customTitle: "leader" }]);
+    expect(findSessionsByName(APP, "auditor")).toEqual([A]);
+    expect(findSessionsByName(APP, "developer")).toEqual([B]);
+    expect(findSessionsByName(APP, "leader")).toEqual([C]);
+    expect(findSessionsByName(APP, "nobody")).toEqual([]);
+  });
+
+  it("matches --name (agent-name) and reports ambiguity, newest first", async () => {
+    const { findSessionsByName } = await import("../../src/claude-dir");
+    h.addSession(APP, A, [{ type: "agent-name", agentName: "dup" }], { mtimeMs: 1_000_000 });
+    h.addSession(APP, B, [{ type: "agent-name", agentName: "dup" }], { mtimeMs: 2_000_000 });
+    expect(findSessionsByName(APP, "dup")).toEqual([B, A]);
+  });
+
+  it("finds the name at the end of a large file", async () => {
+    const { findSessionsByName } = await import("../../src/claude-dir");
+    const filler = Array.from({ length: 20000 }, (_, i) => ({ type: "assistant", text: `z${i} `.repeat(40) }));
+    h.addSession(APP, A, [userEntry("p"), ...filler, { type: "custom-title", customTitle: "big one" }]);
+    expect(findSessionsByName(APP, "big one")).toEqual([A]);
+  });
+
+  it("listProjectSessions lists valid session files newest first", async () => {
+    const { listProjectSessions } = await import("../../src/claude-dir");
+    h.addSession(APP, A, [userEntry("a")], { mtimeMs: 1_000_000 });
+    h.addSession(APP, B, [userEntry("b")], { mtimeMs: 3_000_000 });
+    fs.writeFileSync(path.join(h.projectDir(APP), "innonest-auditor.jsonl"), "{}");
+    expect(listProjectSessions(APP).map((f) => f.sessionId)).toEqual([B, A]);
+  });
+});
