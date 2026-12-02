@@ -11,6 +11,12 @@
 
 ## Features
 
+- **Sessions sidebar** (own Activity Bar icon, badge = live count) with groups:
+  - **Live** — running tracked sessions, marked `launched` / `preset` / `adopted`, `[user]`; stale entries flagged
+  - **Untracked terminals** — open terminals the extension does not track (Linux: shows whether `claude` runs inside) → **Adopt**
+  - **Resumable** / **Completed** — interrupted, closed and finished sessions (incl. ones started outside the extension) → **Resume**
+  - **Presets** — saved presets, running/auto-launch markers → **Launch**, **Edit**
+  - title bar: New Session, Manage Presets, Refresh; `…`: Adopt, Show Menu, Dump State
 - **Status bar** — live session count; tooltip lists the live sessions
 - **Session menu** (QuickPick) — new session, continue last, resume interrupted / completed sessions,
   sessions started outside the extension (from `~/.claude/history.jsonl`), reset stale entries
@@ -64,6 +70,7 @@ a cloned repository cannot make the extension run arbitrary commands.
 | Command | |
 |---------|--|
 | Claude Resurrect: Show Menu | Session menu (also: click the status bar) |
+| *(sidebar)* TS Recall → Sessions | Live / Untracked / Resumable / Completed / Presets with inline actions |
 | Claude Resurrect: New Session | Start a new tracked session |
 | Claude Resurrect: Launch Session Preset | Pick and launch a preset |
 | Claude Resurrect: Manage Presets | Preset editor webview |

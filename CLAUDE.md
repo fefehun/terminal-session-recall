@@ -52,6 +52,9 @@ Kiadás: `/vsix-release` skill (`.claude/skills/vsix-release/`).
 | `process-inspector.ts` | Linux `/proc` bejárás (adopt) | ✅ (fake procfs) |
 | `preset-utils.ts` | preset validálás, átnevezés | ✅ |
 | `preset-webview.ts` | Manage Presets webview | ❌ (F5 / kézi) |
+| `session-tree-model.ts` | oldalsávos nézet adatmodellje (csoportok, jelölések) — tiszta | ✅ |
+| `session-tree.ts` | oldalsávos nézet TreeDataProvider (vscode) | integrációs |
+| `format.ts` | kor / méret feliratok | ✅ |
 | `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
 | `normalize-path.ts` | útvonal-normalizálás, `isSameOrSubPath` | ✅ |
 

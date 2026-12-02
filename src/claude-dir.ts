@@ -353,3 +353,13 @@ export function parseLaunchHints(content: string): string[] {
   }
   return [];
 }
+
+/** Cheap change stamp of history.jsonl ("mtime:size", "" if missing) — for caching discoverSessions() */
+export function historyStamp(): string {
+  try {
+    const st = fs.statSync(path.join(getClaudeDir(), "history.jsonl"));
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return "";
+  }
+}

@@ -399,3 +399,22 @@ describe("SessionStore subdirectory matching (presets)", () => {
     expect(saved[0].launch).toEqual({ extraArgs: ["--model", "opus"], presetLabel: "P" });
   });
 });
+
+describe("SessionStore.onDidChange", () => {
+  it("notifies after persisted changes and can unsubscribe", async () => {
+    const { store } = createStore();
+    const seen: number[] = [];
+    const off = store.onDidChange(() => seen.push(store.getAll().length));
+    await store.upsert(createMapping({ sessionId: "x" }));
+    off();
+    await store.upsert(createMapping({ sessionId: "y" }));
+    expect(seen).toEqual([1]);
+  });
+
+  it("a throwing listener does not break persistence", async () => {
+    const { store, persisted } = createStore();
+    store.onDidChange(() => { throw new Error("boom"); });
+    await store.upsert(createMapping());
+    expect(persisted.get("claudeResurrectMappings")).toHaveLength(1);
+  });
+});

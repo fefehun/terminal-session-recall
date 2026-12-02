@@ -33,7 +33,8 @@
     "commands": [
       {
         "command": "claudeResurrect.newSession",
-        "title": "Claude Resurrect: New Session"
+        "title": "Claude Resurrect: New Session",
+        "icon": "$(add)"
       },
       {
         "command": "claudeResurrect.showMenu",
@@ -53,7 +54,38 @@
       },
       {
         "command": "claudeResurrect.managePresets",
-        "title": "Claude Resurrect: Manage Presets"
+        "title": "Claude Resurrect: Manage Presets",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "claudeResurrect.view.refresh",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "claudeResurrect.view.focus",
+        "title": "Focus Terminal",
+        "icon": "$(arrow-right)"
+      },
+      {
+        "command": "claudeResurrect.view.rename",
+        "title": "Rename Terminal",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "claudeResurrect.view.adopt",
+        "title": "Adopt Session",
+        "icon": "$(link)"
+      },
+      {
+        "command": "claudeResurrect.view.resume",
+        "title": "Resume Session",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "claudeResurrect.view.launchPreset",
+        "title": "Launch Preset",
+        "icon": "$(play)"
       }
     ],
     "configuration": {
@@ -172,6 +204,125 @@
           "description": "Maximum number of resumable/completed sessions shown in the menu."
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tsRecall",
+          "title": "TS Recall",
+          "icon": "media/ts-recall.svg"
+        }
+      ]
+    },
+    "views": {
+      "tsRecall": [
+        {
+          "id": "claudeResurrect.sessions",
+          "name": "Sessions",
+          "icon": "media/ts-recall.svg",
+          "contextualTitle": "TS Recall"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "claudeResurrect.sessions",
+        "contents": "No workspace folder is open.\n[Open Folder](command:vscode.openFolder)",
+        "when": "workbenchState == empty"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "claudeResurrect.newSession",
+          "when": "view == claudeResurrect.sessions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "claudeResurrect.managePresets",
+          "when": "view == claudeResurrect.sessions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "claudeResurrect.view.refresh",
+          "when": "view == claudeResurrect.sessions",
+          "group": "navigation@3"
+        },
+        {
+          "command": "claudeResurrect.adoptSession",
+          "when": "view == claudeResurrect.sessions",
+          "group": "1_actions@1"
+        },
+        {
+          "command": "claudeResurrect.showMenu",
+          "when": "view == claudeResurrect.sessions",
+          "group": "1_actions@2"
+        },
+        {
+          "command": "claudeResurrect.dumpState",
+          "when": "view == claudeResurrect.sessions",
+          "group": "9_debug@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "claudeResurrect.view.focus",
+          "when": "view == claudeResurrect.sessions && viewItem == live",
+          "group": "inline@1"
+        },
+        {
+          "command": "claudeResurrect.view.rename",
+          "when": "view == claudeResurrect.sessions && viewItem == live",
+          "group": "inline@2"
+        },
+        {
+          "command": "claudeResurrect.view.adopt",
+          "when": "view == claudeResurrect.sessions && viewItem == untracked",
+          "group": "inline@1"
+        },
+        {
+          "command": "claudeResurrect.view.focus",
+          "when": "view == claudeResurrect.sessions && viewItem == untracked",
+          "group": "inline@2"
+        },
+        {
+          "command": "claudeResurrect.view.resume",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^(resumable|completed|stale)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "claudeResurrect.view.launchPreset",
+          "when": "view == claudeResurrect.sessions && viewItem == preset",
+          "group": "inline@1"
+        },
+        {
+          "command": "claudeResurrect.managePresets",
+          "when": "view == claudeResurrect.sessions && viewItem == preset",
+          "group": "inline@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "claudeResurrect.view.focus",
+          "when": "false"
+        },
+        {
+          "command": "claudeResurrect.view.rename",
+          "when": "false"
+        },
+        {
+          "command": "claudeResurrect.view.adopt",
+          "when": "false"
+        },
+        {
+          "command": "claudeResurrect.view.resume",
+          "when": "false"
+        },
+        {
+          "command": "claudeResurrect.view.launchPreset",
+          "when": "false"
+        }
+      ]
     }
   },
   "scripts": {

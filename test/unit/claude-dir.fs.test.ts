@@ -121,3 +121,15 @@ describe("session file readers", () => {
     }
   });
 });
+
+describe("historyStamp", () => {
+  it("changes when history.jsonl changes, empty when missing", async () => {
+    const { historyStamp } = await import("../../src/claude-dir");
+    expect(historyStamp()).toBe("");
+    h.addHistory([{ display: "a", project: APP, sessionId: A, timestamp: 1 }]);
+    const s1 = historyStamp();
+    h.addHistory([{ display: "b", project: APP, sessionId: B, timestamp: 2 }]);
+    expect(s1).not.toBe("");
+    expect(historyStamp()).not.toBe(s1);
+  });
+});

@@ -22,6 +22,8 @@ export interface LaunchParams {
   readonly presetLabel?: string;
   /** The user renamed the terminal; keep that name on restore */
   readonly renamed?: boolean;
+  /** Started outside the extension and adopted */
+  readonly adopted?: boolean;
 }
 
 /** Entry from ~/.claude/history.jsonl */

@@ -6,8 +6,12 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as vscode from "vscode";
 import type { SessionMapping } from "../../../src/types";
+import type { GroupModel, TreeItemModel } from "../../../src/session-tree-model";
 
-interface Api { getMappings(): readonly SessionMapping[] }
+interface Api {
+  getMappings(): readonly SessionMapping[];
+  getSessionTree(): Promise<readonly GroupModel[]>;
+}
 interface FakeRecord { argv: string[]; cwd: string; pid: number }
 interface State { newSessionId?: string; closedSessionId?: string; exitedSessionId?: string }
 
@@ -46,6 +50,20 @@ async function waitFor<T>(what: string, fn: () => T | undefined | false, timeout
 
 let api: Api;
 const mapping = (id: string): SessionMapping | undefined => api.getMappings().find((m) => m.sessionId === id);
+let lastTree: readonly GroupModel[] = [];
+const refreshTree = async (): Promise<void> => { lastTree = await api.getSessionTree(); };
+const treeItem = (group: string, pred: (i: TreeItemModel) => boolean): TreeItemModel | undefined =>
+  lastTree.find((g) => g.id === group)?.items.find(pred);
+async function waitForTreeItem(what: string, group: string, pred: (i: TreeItemModel) => boolean): Promise<TreeItemModel> {
+  const end = Date.now() + 20_000;
+  for (;;) {
+    await refreshTree();
+    const it = treeItem(group, pred);
+    if (it) return it;
+    if (Date.now() > end) throw new Error(`timeout waiting for tree item: ${what} (groups: ${JSON.stringify(lastTree.map((g) => [g.id, g.items.map((i) => i.label)]))})`);
+    await sleep(300);
+  }
+}
 
 type Test = { name: string; fn: () => Promise<void> };
 const tests: Test[] = [];
@@ -120,13 +138,23 @@ if (PHASE === "1") {
     saveState({ exitedSessionId: m.sessionId });
   });
 
-  test("Adopt: a manually started claude is detected via /proc and saved as a preset", async () => {
+  test("sidebar: view opens; Live shows the preset session, Presets marks it running", async () => {
+    await vscode.commands.executeCommand("workbench.view.extension.tsRecall");
+    const live = await waitForTreeItem("preset in Live", "live", (i) => i.label === "API preset");
+    assert.match(live.description, /^preset · /);
+    const preset = await waitForTreeItem("preset in Presets", "presets", (i) => i.label === "API preset");
+    assert.match(preset.description, /running/);
+    assert.ok(treeItem("presets", (i) => i.label === "Quick exit"));
+  });
+
+  test("Adopt via the sidebar: untracked terminal shows 'claude running', Adopt makes it Live (adopted)", async () => {
     const term = vscode.window.createTerminal({ name: "manual claude", cwd: WORKSPACE });
     term.sendText(`${FAKE} --resume ${ADOPT_ID}`);
     term.show();
     await waitFor("manual claude running", () => resumes(ADOPT_ID)[0]);
-    await sleep(500);
-    await vscode.commands.executeCommand("claudeResurrect.adoptSession");
+    const untracked = await waitForTreeItem("untracked with claude", "untracked",
+      (i) => i.label === "manual claude" && i.description.includes("claude running"));
+    await vscode.commands.executeCommand("claudeResurrect.view.adopt", { type: "item", item: untracked });
     const m = await waitFor("adopted mapping", () => mapping(ADOPT_ID));
     assert.equal(m.status, "active");
     assert.equal(m.terminalName, "manual claude");
@@ -136,6 +164,10 @@ if (PHASE === "1") {
       vscode.workspace.getConfiguration("claudeResurrect")
         .get<{ sessionId?: string }[]>("sessionPresets", []).some((p) => p.sessionId === ADOPT_ID));
     assert.ok(presets.length >= 1);
+    const live = await waitForTreeItem("adopted in Live", "live", (i) => i.label === "manual claude");
+    assert.match(live.description, /^adopted · /);
+    await refreshTree();
+    assert.equal(treeItem("untracked", (i) => i.label === "manual claude"), undefined);
   });
 }
 
@@ -170,6 +202,21 @@ if (PHASE === "2") {
   test("after restart: the session whose claude exited (terminal left open) is NOT restored", async () => {
     assert.equal(resumes(loadState().exitedSessionId!).length, 0);
     assert.equal(mapping(loadState().exitedSessionId!)?.status, "completed");
+  });
+
+  test("sidebar after restart: exited session under Completed, closed session under Resumable", async () => {
+    const exited = loadState().exitedSessionId!;
+    const closed = loadState().closedSessionId!;
+    await waitForTreeItem("exited in Completed", "completed", (i) => i.mapping?.sessionId === exited);
+    await waitForTreeItem("closed in Resumable", "resumable", (i) => i.mapping?.sessionId === closed);
+  });
+
+  test("sidebar Resume button resumes the closed session", async () => {
+    const closed = loadState().closedSessionId!;
+    const item = await waitForTreeItem("closed in Resumable", "resumable", (i) => i.mapping?.sessionId === closed);
+    await vscode.commands.executeCommand("claudeResurrect.view.resume", { type: "item", item });
+    await waitFor("resumed via sidebar", () => resumes(closed)[0]);
+    await waitForTreeItem("now Live", "live", (i) => i.mapping?.sessionId === closed);
   });
 }
 

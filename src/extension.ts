@@ -7,6 +7,7 @@ import { SessionStore } from "./session-store";
 import {
   discoverSessions,
   findMostRecentSessionId,
+  historyStamp,
   isValidSessionId,
   lookupSessionFileSize,
   lookupSessionMtime,
@@ -18,6 +19,9 @@ import { inspectClaudeProcess } from "./process-inspector";
 import { normalizePath } from "./normalize-path";
 import { openPresetsPanel } from "./preset-webview";
 import { applyRenameToPresets, sanitizePresets } from "./preset-utils";
+import { formatAge, formatSize } from "./format";
+import { SessionTreeProvider, type SessionNode } from "./session-tree";
+import type { GroupModel, TreeInputs } from "./session-tree-model";
 import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
 import { buildClaudeCommand, wrapCommand, prefixedName, DEFAULT_SHELL_WRAPPER } from "./command-builder";
@@ -28,6 +32,8 @@ let log: vscode.LogOutputChannel;
 /** Read-only API returned from activate() — used by integration tests and other extensions */
 export interface TerminalSessionRecallApi {
   getMappings(): readonly SessionMapping[];
+  /** Current model of the Sessions sidebar view */
+  getSessionTree(): Promise<readonly GroupModel[]>;
 }
 
 export function activate(context: vscode.ExtensionContext): TerminalSessionRecallApi {
@@ -38,6 +44,67 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   let projectPath = getProjectPath();
   log.info(`activate: projectPath=${projectPath ?? "none"}`);
 
+  // --- Sidebar: Sessions view ---
+  const displayCache = new Map<string, string>();
+  let discoveredCache: { key: string; value: readonly DiscoveredSession[] } | undefined;
+  const buildTreeInputs = async (): Promise<TreeInputs> => {
+    const mappings = projectPath ? store.getByProject(projectPath) : [];
+    let discovered: readonly DiscoveredSession[] = [];
+    if (projectPath) {
+      const key = `${projectPath}|${historyStamp()}`;
+      if (discoveredCache?.key !== key) discoveredCache = { key, value: discoverSessions(projectPath) };
+      const trackedIds = new Set(mappings.map((m) => m.sessionId));
+      discovered = discoveredCache.value.filter((d) => !trackedIds.has(d.sessionId));
+    }
+    const untrackedTerminals = await Promise.all(
+      getUntrackedTerminals(store, terminalSessionMap).map(async (t) => {
+        const pid = await t.processId;
+        const claudeRunning = process.platform === "linux" && pid ? inspectClaudeProcess(pid) !== undefined : undefined;
+        return { name: t.name, claudeRunning };
+      }),
+    );
+    const sizeOf = (m: SessionMapping): number => lookupSessionFileSize(m.projectPath, m.sessionId);
+    return {
+      mappings,
+      discovered,
+      presets: getSessionPresets(),
+      untrackedTerminals,
+      openTerminalNames: new Set(vscode.window.terminals.map((t) => t.name)),
+      presetTerminalName,
+      displayName: (m) => {
+        const key = `${m.sessionId}:${sizeOf(m)}`;
+        let name = displayCache.get(key);
+        if (name === undefined) {
+          name = resolveDisplayName(readSessionDisplayInfo(m.projectPath, m.sessionId), m.sessionId);
+          displayCache.set(key, name);
+        }
+        return name;
+      },
+      fileSize: sizeOf,
+      limit: Math.max(1, cfg().get<number>("maxQuickPickSessions", 20)),
+      now: Date.now(),
+    };
+  };
+  const tree = new SessionTreeProvider(buildTreeInputs);
+  const treeView = vscode.window.createTreeView("claudeResurrect.sessions", {
+    treeDataProvider: tree,
+    showCollapseAll: true,
+  });
+  const unsubscribeStore = store.onDidChange(() => tree.refresh());
+  context.subscriptions.push(
+    treeView,
+    { dispose: unsubscribeStore },
+    tree.onDidBuild((groups) => {
+      const live = groups.find((g) => g.id === "live")?.items.filter((i) => i.kind === "live").length ?? 0;
+      treeView.badge = live > 0 ? { value: live, tooltip: `${live} live Claude session(s)` } : undefined;
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("claudeResurrect")) tree.refresh();
+    }),
+    vscode.window.onDidStartTerminalShellExecution(() => tree.refresh()),
+    vscode.window.onDidEndTerminalShellExecution(() => tree.refresh()),
+  );
+
   // --- Status Bar ---
   const statusBar = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Right,
@@ -47,6 +114,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   context.subscriptions.push(statusBar);
 
   const updateStatusBar = (): void => {
+    tree.refresh();
     if (!projectPath) {
       statusBar.hide();
       return;
@@ -149,7 +217,10 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   }, 2000);
   context.subscriptions.push(
     { dispose: () => clearInterval(renamePoll) },
-    vscode.window.onDidOpenTerminal((t) => knownNames.set(t, t.name)),
+    vscode.window.onDidOpenTerminal((t) => {
+      knownNames.set(t, t.name);
+      tree.refresh();
+    }),
   );
 
   // --- claude exited inside a still-open terminal → completed (not restored later) ---
@@ -230,7 +301,56 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     context.subscriptions.push(folderListener);
   }
 
-  return { getMappings: () => store.getAll() };
+  // --- Sidebar commands (tree item argument) ---
+  const terminalOf = (node: SessionNode | undefined): vscode.Terminal | undefined => {
+    if (node?.type !== "item") return undefined;
+    const name = node.item.mapping?.terminalName ?? node.item.terminalName
+      ?? (node.item.preset ? presetTerminalName(node.item.preset) : undefined);
+    return name ? vscode.window.terminals.find((t) => t.name === name) : undefined;
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand("claudeResurrect.view.refresh", () => tree.refresh()),
+    vscode.commands.registerCommand("claudeResurrect.view.focus", (node?: SessionNode) => {
+      const t = terminalOf(node);
+      if (t) t.show();
+      else vscode.window.showWarningMessage("Terminal Session Recall: Terminal not found. It may have been closed.");
+    }),
+    vscode.commands.registerCommand("claudeResurrect.view.rename", async (node?: SessionNode) => {
+      const t = terminalOf(node);
+      if (!t) return;
+      t.show();
+      await vscode.commands.executeCommand("workbench.action.terminal.rename");
+    }),
+    vscode.commands.registerCommand("claudeResurrect.view.adopt", async (node?: SessionNode) => {
+      if (!projectPath) return;
+      await adoptSession(store, projectPath, updateStatusBar, terminalSessionMap, terminalOf(node));
+    }),
+    vscode.commands.registerCommand("claudeResurrect.view.resume", async (node?: SessionNode) => {
+      if (node?.type !== "item") return;
+      const { mapping, discovered } = node.item;
+      if (mapping) {
+        await resumeMapping(store, mapping, updateStatusBar, terminalSessionMap);
+      } else if (discovered) {
+        await resumeSession(
+          store,
+          {
+            sessionId: discovered.sessionId,
+            displayName: discovered.customTitle ?? discovered.firstPrompt,
+            projectPath: discovered.projectPath,
+          },
+          updateStatusBar,
+          terminalSessionMap,
+        );
+      }
+    }),
+    vscode.commands.registerCommand("claudeResurrect.view.launchPreset", async (node?: SessionNode) => {
+      if (node?.type === "item" && node.item.preset) {
+        await launchPreset(store, node.item.preset, updateStatusBar, terminalSessionMap);
+      }
+    }),
+  );
+
+  return { getMappings: () => store.getAll(), getSessionTree: () => tree.snapshot() };
 }
 
 export function deactivate(): void {
@@ -342,6 +462,7 @@ function compactLaunch(p: LaunchParams): LaunchParams | undefined {
     ...(p.shellWrapper ? { shellWrapper: p.shellWrapper } : {}),
     ...(p.presetLabel ? { presetLabel: p.presetLabel } : {}),
     ...(p.renamed ? { renamed: true } : {}),
+    ...(p.adopted ? { adopted: true } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -770,22 +891,29 @@ async function resolveAdoptTarget(
   return picked ? { sessionId: picked.session.sessionId, projectPath: picked.session.projectPath } : undefined;
 }
 
+/** Open terminals the extension does not track */
+function getUntrackedTerminals(store: SessionStore, terminalSessionMap: TerminalSessionMap): vscode.Terminal[] {
+  const activeNames = new Set(store.getAll().filter((m) => m.status === "active").map((m) => m.terminalName));
+  return vscode.window.terminals.filter((t) => !terminalSessionMap.has(t) && !activeNames.has(t.name));
+}
+
 async function adoptSession(
   store: SessionStore,
   workspacePath: string,
   onUpdate: () => void,
   terminalSessionMap: TerminalSessionMap,
+  /** Adopt this terminal directly (sidebar), skipping the picker */
+  terminal?: vscode.Terminal,
 ): Promise<void> {
-  const activeNames = new Set(store.getAll().filter((m) => m.status === "active").map((m) => m.terminalName));
-  const untracked = vscode.window.terminals.filter(
-    (t) => !terminalSessionMap.has(t) && !activeNames.has(t.name),
-  );
+  const untracked = getUntrackedTerminals(store, terminalSessionMap);
   if (untracked.length === 0) {
     vscode.window.showInformationMessage("Terminal Session Recall: No untracked terminals to adopt.");
     return;
   }
 
-  const pickedTerminal = untracked.length === 1 && vscode.window.activeTerminal === untracked[0]
+  const pickedTerminal = terminal && untracked.includes(terminal)
+    ? terminal
+    : untracked.length === 1 && vscode.window.activeTerminal === untracked[0]
     ? untracked[0]
     : (await vscode.window.showQuickPick(
       untracked.map((t) => ({ label: `$(terminal) ${t.name}`, terminal: t })),
@@ -801,6 +929,7 @@ async function adoptSession(
     extraArgs,
     userName: target.userName,
     presetLabel: pickedTerminal.name,
+    adopted: true,
   };
   const pid = await pickedTerminal.processId;
   await store.upsert({
@@ -1224,25 +1353,4 @@ async function watchExecutionStream(
   } finally {
     clearTimeout(timer);
   }
-}
-
-function formatAge(timestamp: number): string {
-  const hours = Math.floor((Date.now() - timestamp) / (1000 * 60 * 60));
-  if (hours < 1) {
-    return "just now";
-  }
-  if (hours < 24) {
-    return `${hours}h ago`;
-  }
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
-function formatSize(bytes: number): string {
-  if (bytes === 0) return "";
-  if (bytes < 1024) return `${bytes}B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${Math.round(kb)}KB`;
-  const mb = kb / 1024;
-  return `${mb.toFixed(1)}MB`;
 }

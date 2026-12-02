@@ -4,6 +4,8 @@
 
 Fork of upstream 1.1.0. Not published to the Marketplace.
 
+- Add: **Sessions sidebar** (Activity Bar "TS Recall"): Live (launched/preset/adopted), Untracked terminals
+  with Adopt, Resumable + Completed with Resume, Presets with Launch/Edit; live-count badge
 - Add: `claudeArgs` — extra CLI arguments for every session (shell-escaped)
 - Add: `userName` + `shellWrapper` — run sessions as another user; safe default `su - {user} -c {script}`
 - Add: session presets (`sessionPresets`), **Launch Session Preset**, **Manage Presets** webview, `autoLaunch`

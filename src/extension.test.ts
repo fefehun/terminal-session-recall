@@ -46,6 +46,8 @@ const vscode = {
     onDidCloseTerminal: vi.fn(() => ({ dispose: vi.fn() })),
     onDidOpenTerminal: vi.fn(() => ({ dispose: vi.fn() })),
     onDidEndTerminalShellExecution: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidStartTerminalShellExecution: vi.fn(() => ({ dispose: vi.fn() })),
+    createTreeView: vi.fn(() => ({ dispose: vi.fn(), badge: undefined })),
     terminals: [] as unknown[],
   },
   commands: {
@@ -62,8 +64,22 @@ const vscode = {
       get: vi.fn((_key: string, defaultValue: unknown) => defaultValue),
     })),
     onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidChangeConfiguration: vi.fn(() => ({ dispose: vi.fn() })),
   },
   StatusBarAlignment: { Right: 2 },
+  EventEmitter: class {
+    event = vi.fn();
+    fire = vi.fn();
+    dispose = vi.fn();
+  },
+  Disposable: class {
+    constructor(private readonly fn: () => void) {}
+    dispose(): void { this.fn(); }
+  },
+  ThemeIcon: class { constructor(public id: string, public color?: unknown) {} },
+  ThemeColor: class { constructor(public id: string) {} },
+  TreeItem: class { constructor(public label: string, public collapsibleState?: number) {} },
+  TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
   MarkdownString: class {
     value = "";
     constructor(v = "") { this.value = v; }

@@ -11,6 +11,7 @@ const STORAGE_KEY = "claudeResurrectMappings";
 export class SessionStore {
   private mappings: SessionMapping[];
   private readonly persist: (key: string, value: unknown) => Thenable<void>;
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     initial: SessionMapping[],
@@ -21,7 +22,23 @@ export class SessionStore {
       ...m,
       status: m.status ?? "inactive",
     }));
-    this.persist = persist;
+    // Every state change goes through persist → notify listeners (e.g. the sidebar view)
+    this.persist = async (key, value) => {
+      await persist(key, value);
+      for (const l of this.listeners) {
+        try {
+          l();
+        } catch {
+          // a failing listener must not break persistence
+        }
+      }
+    };
+  }
+
+  /** Subscribe to state changes. Returns an unsubscribe function. */
+  onDidChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   /** Load from globalState */
