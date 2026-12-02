@@ -44,6 +44,8 @@ const vscode = {
     showInformationMessage: vi.fn(),
     showWarningMessage: vi.fn(),
     onDidCloseTerminal: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidOpenTerminal: vi.fn(() => ({ dispose: vi.fn() })),
+    terminals: [] as unknown[],
   },
   commands: {
     registerCommand: vi.fn((id: string, handler: (...args: unknown[]) => unknown) => {
@@ -61,6 +63,11 @@ const vscode = {
     onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
   },
   StatusBarAlignment: { Right: 2 },
+  MarkdownString: class {
+    value = "";
+    constructor(v = "") { this.value = v; }
+    appendMarkdown(v: string): this { this.value += v; return this; }
+  },
   QuickPickItemKind: { Separator: -1 },
   TerminalExitReason: { Process: 0, User: 1 },
 };

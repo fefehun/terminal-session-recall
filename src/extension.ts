@@ -15,6 +15,8 @@ import {
 } from "./claude-dir";
 import { inspectClaudeProcess } from "./process-inspector";
 import { normalizePath } from "./normalize-path";
+import { openPresetsPanel } from "./preset-webview";
+import { applyRenameToPresets, sanitizePresets } from "./preset-utils";
 import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
 import { buildClaudeCommand, wrapCommand, prefixedName, DEFAULT_SHELL_WRAPPER } from "./command-builder";
@@ -47,7 +49,15 @@ export function activate(context: vscode.ExtensionContext): void {
     const live = tracked.filter((m) => m.status === "active").length;
 
     statusBar.text = `$(terminal) TS Recall: ${live} live`;
-    statusBar.tooltip = "Terminal Session Recall — this extension only tracks sessions it launched";
+    const tooltip = new vscode.MarkdownString("", true);
+    tooltip.appendMarkdown(`**Terminal Session Recall — ${live} live**\n\n`);
+    for (const m of tracked.filter((t) => t.status === "active")) {
+      tooltip.appendMarkdown(`$(terminal) \`${m.terminalName.replace(/`/g, "'")}\` — ${m.sessionId.slice(0, 8)}\n\n`);
+    }
+    const resumable = tracked.filter((m) => m.status === "inactive").length;
+    if (resumable > 0) tooltip.appendMarkdown(`_${resumable} resumable_\n\n`);
+    tooltip.appendMarkdown("_Only sessions launched or adopted by this extension are tracked._");
+    statusBar.tooltip = tooltip;
     statusBar.show();
   };
 
@@ -103,11 +113,33 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("claudeResurrect.launchPreset", async () => {
       await pickAndLaunchPreset(store, updateStatusBar, terminalSessionMap);
     }),
+
+    vscode.commands.registerCommand("claudeResurrect.managePresets", () => {
+      openPresetsPanel(context.extensionUri, async (preset) => {
+        await launchPreset(store, preset, updateStatusBar, terminalSessionMap);
+      });
+    }),
+  );
+
+  // --- Terminal rename sync (VS Code has no rename event → poll) ---
+  const knownNames = new Map<vscode.Terminal, string>(vscode.window.terminals.map((t) => [t, t.name]));
+  const renamePoll = setInterval(() => {
+    for (const t of vscode.window.terminals) {
+      const old = knownNames.get(t);
+      knownNames.set(t, t.name);
+      if (old === undefined || old === t.name) continue;
+      void onTerminalRenamed(store, t, old, terminalSessionMap).then(updateStatusBar);
+    }
+  }, 2000);
+  context.subscriptions.push(
+    { dispose: () => clearInterval(renamePoll) },
+    vscode.window.onDidOpenTerminal((t) => knownNames.set(t, t.name)),
   );
 
   // --- Terminal lifecycle tracking ---
   context.subscriptions.push(
     vscode.window.onDidCloseTerminal((terminal) => {
+      knownNames.delete(terminal);
       if (!projectPath) return;
 
       const reason = terminal.exitStatus?.reason;
@@ -441,14 +473,7 @@ async function autoRestoreSessions(
 // --- Presets ---
 
 function getSessionPresets(): readonly SessionPreset[] {
-  const v = cfg().get<unknown>("sessionPresets", []);
-  if (!Array.isArray(v)) return [];
-  return v.filter(
-    (p): p is SessionPreset =>
-      typeof p === "object" && p !== null &&
-      typeof (p as SessionPreset).label === "string" &&
-      typeof (p as SessionPreset).cwd === "string",
-  );
+  return sanitizePresets(cfg().get<unknown>("sessionPresets", []));
 }
 
 async function savePresets(presets: readonly SessionPreset[]): Promise<void> {
@@ -575,6 +600,32 @@ async function pickAndLaunchPreset(
     { placeHolder: "Select preset to launch" },
   );
   if (picked) await launchPreset(store, picked.preset, onUpdate, terminalSessionMap);
+}
+
+// --- Rename sync ---
+
+async function onTerminalRenamed(
+  store: SessionStore,
+  terminal: vscode.Terminal,
+  oldName: string,
+  terminalSessionMap: TerminalSessionMap,
+): Promise<void> {
+  const tracked = terminalSessionMap.get(terminal);
+  const mapping = store.getAll().find((m) =>
+    m.status === "active" &&
+    (tracked ? m.sessionId === tracked.sessionId : m.terminalName === oldName),
+  );
+  if (!mapping) return;
+  log.info(`rename: "${oldName}" → "${terminal.name}" (${mapping.sessionId.slice(0, 8)})`);
+  await store.upsert({ ...mapping, terminalName: terminal.name });
+
+  const updated = applyRenameToPresets(getSessionPresets(), {
+    sessionId: mapping.sessionId,
+    oldName,
+    newName: terminal.name,
+    userName: getUserName(),
+  });
+  if (updated) await savePresets(updated);
 }
 
 // --- Adopt running session ---
@@ -913,7 +964,7 @@ async function showQuickPick(
       await adoptSession(store, projectPath, onUpdate, terminalSessionMap);
       break;
     case "manage-presets":
-      await vscode.commands.executeCommand("workbench.action.openWorkspaceSettingsFile");
+      await vscode.commands.executeCommand("claudeResurrect.managePresets");
       break;
     case "reset-stale": {
       const names = vscode.window.terminals.map((t) => t.name);
