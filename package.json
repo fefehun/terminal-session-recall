@@ -1,14 +1,14 @@
 {
   "name": "terminal-session-recall",
-  "displayName": "Terminal Session Recall",
+  "displayName": "Terminal Session Recall (fefehun fork)",
   "description": "Automatically resume Claude Code CLI sessions after VSCode restart",
-  "version": "1.1.0",
-  "publisher": "orange-creatives",
+  "version": "2.0.0",
+  "publisher": "fefehun",
   "license": "MIT",
   "icon": "art/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/orangewk/terminal-session-recall"
+    "url": "https://github.com/fefehun/terminal-session-recall"
   },
   "engines": {
     "vscode": "^1.96.0"
@@ -64,7 +64,11 @@
         },
         "claudeResurrect.resumeDialogAction": {
           "type": "string",
-          "enum": ["summary", "full", "ask"],
+          "enum": [
+            "summary",
+            "full",
+            "ask"
+          ],
           "default": "summary",
           "enumDescriptions": [
             "Auto-select 'Resume from summary' (saves tokens)",
