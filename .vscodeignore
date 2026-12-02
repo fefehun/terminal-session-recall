@@ -21,3 +21,5 @@ art/demo.gif
 art/*.svg
 art/ui-overview*.png
 scripts/
+test/
+tsconfig.test.json

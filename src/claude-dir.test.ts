@@ -29,8 +29,18 @@ const UUID_NEW = "00000000-0000-0000-0000-000000000002";
 const UUID_MID = "00000000-0000-0000-0000-000000000003";
 
 describe("getClaudeDir", () => {
-  it("returns ~/.claude", () => {
-    expect(getClaudeDir()).toBe(path.join("/home/testuser", ".claude"));
+  it("returns ~/.claude without CLAUDE_CONFIG_DIR", () => {
+    const saved = process.env.CLAUDE_CONFIG_DIR;
+    delete process.env.CLAUDE_CONFIG_DIR;
+    try {
+      expect(getClaudeDir()).toBe(path.join("/home/testuser", ".claude"));
+    } finally {
+      process.env.CLAUDE_CONFIG_DIR = saved;
+    }
+  });
+
+  it("honours CLAUDE_CONFIG_DIR", () => {
+    expect(getClaudeDir()).toBe(path.resolve(process.env.CLAUDE_CONFIG_DIR!));
   });
 });
 
@@ -201,7 +211,7 @@ describe("discoverSessions", () => {
         // candidate by slug and scanned fallback dir are symlinks
         return makeSymlinkStatsMock();
       });
-      vi.mocked(fs.readdirSync).mockReturnValue(["C-dev-foo"] as unknown as fs.Dirent[]);
+      vi.mocked(fs.readdirSync).mockReturnValue(["C-dev-foo"] as unknown as ReturnType<typeof fs.readdirSync>);
       vi.mocked(fs.readFileSync).mockReturnValue(
         JSON.stringify({ display: "test", pastedContents: {}, timestamp: 1000, project: "C:\\dev\\foo", sessionId: UUID_A }),
       );

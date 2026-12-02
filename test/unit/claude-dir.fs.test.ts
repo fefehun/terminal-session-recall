@@ -1,0 +1,123 @@
+/** claude-dir.ts against a REAL (temporary) filesystem — no fs mocks. */
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+  discoverSessions,
+  findProjectDir,
+  findMostRecentSessionId,
+  lookupSessionFileSize,
+  lookupSessionMtime,
+  readHistoryEntries,
+  readSessionDisplayInfo,
+  readSessionLaunchHints,
+} from "../../src/claude-dir";
+import { makeClaudeHome, userEntry, type ClaudeHome } from "../helpers/claude-home";
+
+const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const APP = "/home/u/app";
+
+let h: ClaudeHome;
+beforeEach(() => { h = makeClaudeHome(); });
+afterEach(() => h.cleanup());
+
+describe("history + sessions on disk", () => {
+  it("discovers sessions, groups by id, newest first, real file size", () => {
+    h.addHistory([
+      { display: "first", project: APP, sessionId: A, timestamp: 1000 },
+      { display: "again", project: APP, sessionId: A, timestamp: 3000 },
+      { display: "b", project: APP, sessionId: B, timestamp: 2000 },
+      { display: "other", project: "/home/u/app-x", sessionId: C, timestamp: 4000 },
+    ]);
+    const f = h.addSession(APP, A, [userEntry("hello")]);
+    const sessions = discoverSessions(APP);
+    expect(sessions.map((s) => s.sessionId)).toEqual([A, B]);
+    expect(sessions[0]).toMatchObject({ firstPrompt: "first", lastSeen: 3000, fileSize: fs.statSync(f).size });
+    expect(sessions[1].fileSize).toBe(0); // no session file → 0
+  });
+
+  it("includeSubdirs finds sessions in subdirectories but not prefix siblings", () => {
+    h.addHistory([
+      { display: "root", project: APP, sessionId: A, timestamp: 1 },
+      { display: "api", project: `${APP}/api`, sessionId: B, timestamp: 2 },
+      { display: "sib", project: `${APP}-x`, sessionId: C, timestamp: 3 },
+    ]);
+    h.addSession(`${APP}/api`, B, [userEntry("api")]);
+    const ids = discoverSessions(APP, { includeSubdirs: true }).map((s) => s.sessionId);
+    expect(ids.sort()).toEqual([A, B].sort());
+    const api = discoverSessions(APP, { includeSubdirs: true }).find((s) => s.sessionId === B)!;
+    expect(api.projectPath).toBe(`${APP}/api`);
+    expect(api.fileSize).toBeGreaterThan(0);
+  });
+
+  it("skips malformed history lines and invalid session ids", () => {
+    fs.writeFileSync(path.join(h.dir, "history.jsonl"),
+      `{"display":"ok","project":"${APP}","sessionId":"${A}","timestamp":1}\n{broken\n` +
+      `{"display":"bad","project":"${APP}","sessionId":"../../etc/passwd","timestamp":2}\n`);
+    expect(readHistoryEntries()).toHaveLength(2);
+    expect(discoverSessions(APP).map((s) => s.sessionId)).toEqual([A]);
+  });
+
+  it("returns nothing when history.jsonl is missing", () => {
+    expect(discoverSessions(APP)).toEqual([]);
+  });
+});
+
+describe("project dir resolution", () => {
+  it("falls back to case-insensitive dir match", () => {
+    fs.mkdirSync(path.join(h.dir, "projects", "-HOME-U-APP"), { recursive: true });
+    expect(findProjectDir(APP)).toBe(path.join(h.dir, "projects", "-HOME-U-APP"));
+  });
+
+  it("ignores a symlinked project dir and symlinked session files", () => {
+    const outside = fs.mkdtempSync(path.join(path.dirname(h.dir), "outside-"));
+    fs.writeFileSync(path.join(outside, `${A}.jsonl`), JSON.stringify(userEntry("secret")) + "\n");
+    fs.symlinkSync(outside, h.projectDir(APP));
+    expect(findProjectDir(APP)).toBeUndefined();
+
+    fs.rmSync(h.projectDir(APP));
+    fs.mkdirSync(h.projectDir(APP));
+    fs.symlinkSync(path.join(outside, `${A}.jsonl`), path.join(h.projectDir(APP), `${A}.jsonl`));
+    expect(lookupSessionFileSize(APP, A)).toBe(0);
+    expect(readSessionDisplayInfo(APP, A)).toEqual({ customTitle: undefined, firstPrompt: undefined });
+  });
+});
+
+describe("session file readers", () => {
+  it("reads custom title (last wins) and first prompt", () => {
+    h.addSession(APP, A, [
+      { type: "custom-title", customTitle: "one" },
+      userEntry("the first prompt"),
+      userEntry("second"),
+      { type: "custom-title", customTitle: "two" },
+    ]);
+    expect(readSessionDisplayInfo(APP, A)).toEqual({ customTitle: "two", firstPrompt: "the first prompt" });
+  });
+
+  it("mtime + most recent session", () => {
+    h.addSession(APP, A, [userEntry("a")], { mtimeMs: 1_000_000 });
+    h.addSession(APP, B, [userEntry("b")], { mtimeMs: 3_000_000 });
+    h.addSession(APP, C, [userEntry("c")], { mtimeMs: 2_000_000 });
+    fs.writeFileSync(path.join(h.projectDir(APP), "not-a-session.jsonl"), "{}");
+    expect(lookupSessionMtime(APP, B)).toBe(3_000_000);
+    expect(findMostRecentSessionId(APP)).toBe(B);
+  });
+
+  it("launch hints read only the head of a large file", () => {
+    const big = Array.from({ length: 2000 }, (_, i) => userEntry(`line ${i}`));
+    h.addSession(APP, A, [...big, { type: "permission-mode", permissionMode: "bypassPermissions" }]);
+    expect(readSessionLaunchHints(APP, A)).toEqual([]); // beyond first 8 KB → not seen
+    h.addSession(APP, B, [{ type: "permission-mode", permissionMode: "bypassPermissions" }, ...big]);
+    expect(readSessionLaunchHints(APP, B)).toEqual(["--dangerously-skip-permissions"]);
+  });
+
+  it("rejects path traversal session ids everywhere", () => {
+    for (const bad of ["../x", "..%2F", A.toUpperCase()]) {
+      expect(lookupSessionMtime(APP, bad)).toBe(0);
+      expect(readSessionLaunchHints(APP, bad)).toEqual([]);
+      expect(readSessionDisplayInfo(APP, bad).firstPrompt).toBeUndefined();
+    }
+  });
+});

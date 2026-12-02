@@ -4,9 +4,12 @@ import * as os from "node:os";
 import type { HistoryEntry } from "./types";
 import { normalizePath, isSameOrSubPath } from "./normalize-path";
 
-/** Resolve the ~/.claude directory */
+/**
+ * Resolve the Claude config directory: $CLAUDE_CONFIG_DIR (also honoured by the CLI), else ~/.claude.
+ */
 export function getClaudeDir(): string {
-  return path.join(os.homedir(), ".claude");
+  const override = process.env.CLAUDE_CONFIG_DIR?.trim();
+  return override ? path.resolve(override) : path.join(os.homedir(), ".claude");
 }
 
 const UUID_RE =
