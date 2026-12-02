@@ -9,6 +9,7 @@ import {
   parseRealUid,
   userNameFromPasswd,
   inspectClaudeProcess,
+  findRunningClaudeSessionIds,
 } from "./process-inspector";
 
 const ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -75,5 +76,9 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
 
   it("returns undefined when no claude below shell", () => {
     expect(inspectClaudeProcess(500, root)).toBeUndefined();
+  });
+
+  it("findRunningClaudeSessionIds lists session ids of claude processes only", () => {
+    expect([...findRunningClaudeSessionIds(root)!]).toEqual([ID]);
   });
 });

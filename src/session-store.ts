@@ -225,7 +225,7 @@ export class SessionStore {
     const running: SessionMapping[] = [];
     const restorable: SessionMapping[] = [];
     for (const m of this.getActive(projectPath)) {
-      const alive = m.pid == null ? undefined : await isProcessAlive(m.pid, m.pidCreatedAt ?? 0);
+      const alive = m.pid == null ? undefined : await isProcessAlive(m.pid, m.pidCreatedAt);
       (alive === true ? running : restorable).push(m);
     }
     return { running, restorable };

@@ -147,3 +147,27 @@ function readForeignUserName(pid: number, procRoot: string): string | undefined 
     return undefined;
   }
 }
+
+/**
+ * Session IDs of all Claude CLI processes visible in /proc (Linux), from their argv
+ * (--resume / --session-id). Sessions started as plain `claude` have no ID in argv and are not listed.
+ * Returns undefined when unsupported (not Linux / no procfs).
+ */
+export function findRunningClaudeSessionIds(procRoot = "/proc"): Set<string> | undefined {
+  if (process.platform !== "linux" && procRoot === "/proc") return undefined;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(procRoot);
+  } catch {
+    return undefined;
+  }
+  const ids = new Set<string>();
+  for (const e of entries) {
+    if (!/^\d+$/.test(e)) continue;
+    const argv = readArgv(Number(e), procRoot);
+    if (!argv || !isClaudeArgv(argv)) continue;
+    const id = sessionIdFromArgv(argv);
+    if (id) ids.add(id);
+  }
+  return ids;
+}

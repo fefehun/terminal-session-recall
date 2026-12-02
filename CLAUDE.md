@@ -55,6 +55,7 @@ Kiadás: `/vsix-release` skill (`.claude/skills/vsix-release/`).
 | `session-tree-model.ts` | oldalsávos nézet adatmodellje (csoportok, jelölések) — tiszta | ✅ |
 | `session-tree.ts` | oldalsávos nézet TreeDataProvider (vscode) | integrációs |
 | `format.ts` | kor / méret feliratok | ✅ |
+| `restore-plan.ts` | indításkori döntés: bind (azonos shell-PID) / skip / restore — tiszta | ✅ |
 | `session-order.ts` | Live sorrend: megnyitási sorrend / kézi (drag & drop), restore sorrend — tiszta | ✅ |
 | `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
 | `normalize-path.ts` | útvonal-normalizálás, `isSameOrSubPath` | ✅ |

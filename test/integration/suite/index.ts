@@ -15,7 +15,7 @@ interface Api {
   getLiveOrder(): { manual: boolean; ids: readonly string[] };
 }
 interface FakeRecord { argv: string[]; cwd: string; pid: number }
-interface State { newSessionId?: string; closedSessionId?: string; exitedSessionId?: string }
+interface State { newSessionId?: string; closedSessionId?: string; exitedSessionId?: string; manualCreatedAt?: number }
 
 const env = (k: string): string => {
   const v = process.env[k];
@@ -60,7 +60,8 @@ const liveLabels = async (): Promise<string[]> => {
 /** window.terminals names, filtered to `labels`, in window.terminals order */
 const terminalOrderOf = (labels: readonly string[]): string[] =>
   vscode.window.terminals.map((t) => t.name).filter((n) => labels.includes(n));
-const ORDER_SET = ["manual claude", "API preset", "Renamed session"];
+/** Custom order set by "dragging" in phase 1 — deliberately different from the opening order */
+const ORDER_SET = ["Renamed session", "manual claude", "API preset"];
 const refreshTree = async (): Promise<void> => { lastTree = await api.getSessionTree(); };
 const treeItem = (group: string, pred: (i: TreeItemModel) => boolean): TreeItemModel | undefined =>
   lastTree.find((g) => g.id === group)?.items.find(pred);
@@ -89,6 +90,13 @@ test("extension activates and exposes its API", async () => {
 });
 
 if (PHASE === "1") {
+  test("(setup) a manually started claude terminal, adopted only much later", async () => {
+    saveState({ manualCreatedAt: Date.now() });
+    const term = vscode.window.createTerminal({ name: "manual claude", cwd: WORKSPACE });
+    term.sendText(`${FAKE} --resume ${ADOPT_ID}`);
+    await waitFor("manual claude running", () => resumes(ADOPT_ID)[0]);
+  });
+
   test("autoLaunch preset starts at startup with its args and cwd", async () => {
     const rec = await waitFor("preset resume", () => resumes(PRESET_ID)[0]);
     assert.deepEqual(rec.argv, ["--resume", PRESET_ID, "--model", "sonnet"]);
@@ -158,10 +166,11 @@ if (PHASE === "1") {
   });
 
   test("Adopt via the sidebar: untracked terminal shows 'claude running', Adopt makes it Live (adopted)", async () => {
-    const term = vscode.window.createTerminal({ name: "manual claude", cwd: WORKSPACE });
-    term.sendText(`${FAKE} --resume ${ADOPT_ID}`);
+    const term = vscode.window.terminals.find((t) => t.name === "manual claude")!;
     term.show();
-    await waitFor("manual claude running", () => resumes(ADOPT_ID)[0]);
+    await sleep(Math.max(0, 7000 - (Date.now() - loadState().manualCreatedAt!))); // > 5 s liveness tolerance
+    const adoptAt = Date.now();
+    assert.ok(adoptAt - loadState().manualCreatedAt! > 6000, "adopt must happen > 6 s after the shell started");
     const untracked = await waitForTreeItem("untracked with claude", "untracked",
       (i) => i.label === "manual claude" && i.description.includes("claude running"));
     await vscode.commands.executeCommand("claudeResurrect.view.adopt", { type: "item", item: untracked });
@@ -176,6 +185,11 @@ if (PHASE === "1") {
     assert.ok(presets.length >= 1);
     const live = await waitForTreeItem("adopted in Live", "live", (i) => i.label === "manual claude");
     assert.match(live.description, /^adopted · /);
+    // regression 2.1.0: pidCreatedAt must be the shell's REAL start time, not the adopt moment
+    const adopted = mapping(ADOPT_ID)!;
+    assert.ok(adopted.pid, "pid recorded");
+    assert.ok(Math.abs(adopted.pidCreatedAt! - loadState().manualCreatedAt!) < 3000,
+      `pidCreatedAt ${adopted.pidCreatedAt} should be ~ shell start ${loadState().manualCreatedAt}, not adopt time ${adoptAt}`);
     await refreshTree();
     assert.equal(treeItem("untracked", (i) => i.label === "manual claude"), undefined);
   });
@@ -183,13 +197,16 @@ if (PHASE === "1") {
   test("Live order follows the terminal opening order by default", async () => {
     const labels = await liveLabels();
     assert.deepEqual(labels, terminalOrderOf(labels));
-    assert.deepEqual(labels, ["API preset", "Renamed session", "manual claude"]);
+    assert.deepEqual([...labels].sort(), [...ORDER_SET].sort());
+    assert.notDeepEqual(labels, ORDER_SET, "custom order below must differ from the opening order");
     assert.equal(api.getLiveOrder().manual, false);
   });
 
   test("dragging in Live sets a custom order (manual)", async () => {
     const idOf = (name: string): string => api.getMappings().find((m) => m.status === "active" && m.terminalName === name)!.sessionId;
-    await api.reorderLive([idOf("manual claude")], idOf("API preset"));
+    const first = (await liveLabels())[0];
+    await api.reorderLive([idOf("Renamed session")], idOf(first)); // to the top
+    await api.reorderLive([idOf("API preset")], undefined); // to the end (dropped on the Live header)
     assert.deepEqual(await liveLabels(), ORDER_SET);
     assert.equal(api.getLiveOrder().manual, true);
     assert.equal(lastTree.find((g) => g.id === "live")?.description, "custom order");

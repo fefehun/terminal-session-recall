@@ -115,3 +115,47 @@ describe.runIf(process.platform !== "win32")("SessionStore.partitionActiveByLive
     expect(r.restorable.map((m) => m.terminalName)).toEqual(["dead", "nopid"]);
   });
 });
+
+describe.runIf(process.platform !== "win32")("getProcessStartTime / existence-only liveness", () => {
+  it("returns the real start time of a process (not 'now')", async () => {
+    const { getProcessStartTime } = await import("../../src/process-check");
+    const expected = Date.now() - process.uptime() * 1000;
+    const t = await getProcessStartTime(process.pid);
+    expect(t).toBeDefined();
+    expect(Math.abs(t! - expected)).toBeLessThan(2500);
+  });
+
+  it("undefined for a non-existing pid", async () => {
+    const { getProcessStartTime } = await import("../../src/process-check");
+    expect(await getProcessStartTime(99_999_999)).toBeUndefined();
+  });
+
+  it("unknown expected start time → existence check only (alive process is NOT reported dead)", async () => {
+    const sh = startShell("sleep 10", "/", fakeEnv());
+    await waitFor(() => (sh.pid ? true : undefined));
+    expect(await isProcessAlive(sh.pid!, undefined)).toBe(true);
+    expect(await isProcessAlive(99_999_999, undefined)).toBe(false);
+  });
+
+  it("regression: a shell started long before 'now' is alive when its REAL start time is recorded", async () => {
+    const { getProcessStartTime } = await import("../../src/process-check");
+    // the test runner process itself started well before now → simulates an old, adopted shell
+    const real = await getProcessStartTime(process.pid);
+    expect(await isProcessAlive(process.pid, real)).toBe(true);
+    if (process.uptime() > 6) {
+      // what the old adopt code recorded (Date.now()) → wrongly "dead"
+      expect(await isProcessAlive(process.pid, Date.now())).toBe(false);
+    }
+  });
+});
+
+describe.runIf(process.platform === "linux")("findRunningClaudeSessionIds on real /proc", () => {
+  it("sees a running fake claude by its --resume id, and forgets it after it exits", async () => {
+    const { findRunningClaudeSessionIds } = await import("../../src/process-inspector");
+    const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const sh = startShell(`claude --resume ${OTHER}; true`, "/", fakeEnv({ FAKE_CLAUDE_STAY_MS: "10000" }));
+    await waitFor(() => (findRunningClaudeSessionIds()!.has(OTHER) ? true : undefined));
+    process.kill(-sh.pid!, "SIGKILL");
+    await waitFor(() => (!findRunningClaudeSessionIds()!.has(OTHER) ? true : undefined));
+  });
+});

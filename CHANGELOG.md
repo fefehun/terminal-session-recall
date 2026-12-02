@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.1 (fefehun)
+
+- Fix: **a running session was restored a second time after reinstalling/reloading the extension**
+  (reported with an adopted terminal). Causes and fixes:
+  - adopt recorded the adopt moment as the shell's start time → the liveness check treated the live shell as a
+    reused PID ("dead"). Now the real process start time is recorded everywhere (`ps` / PowerShell); an unknown
+    start time means existence check only. Wrong values from 2.1.0 are healed on the next startup.
+  - persistent terminals reconnect asynchronously: startup now waits until terminals settle (max 5 s)
+  - startup reconciliation (also with `autoRestore` off): a terminal with the session's shell PID is re-attached
+    instead of restored; sessions whose terminal runs elsewhere, a same-named terminal exists, or a `claude`
+    process for the session ID is running (Linux `/proc`) are skipped — `restore-plan.ts` (+ tests)
+
 ## 2.1.0 (fefehun)
 
 - Add: **Live order** in the Sessions sidebar

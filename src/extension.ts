@@ -15,7 +15,9 @@ import {
   readSessionLaunchHints,
   resolveDisplayName,
 } from "./claude-dir";
-import { inspectClaudeProcess } from "./process-inspector";
+import { findRunningClaudeSessionIds, inspectClaudeProcess } from "./process-inspector";
+import { getProcessStartTime } from "./process-check";
+import { planRestore } from "./restore-plan";
 import { normalizePath } from "./normalize-path";
 import { openPresetsPanel } from "./preset-webview";
 import { applyRenameToPresets, sanitizePresets } from "./preset-utils";
@@ -309,8 +311,9 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     // Sessions that ended normally (claude exited) are already "completed" via
     // onDidEndTerminalShellExecution, so every remaining "active" entry was interrupted.
     void (async () => {
+      const candidates = await reconcileActiveSessions(store, path, terminalSessionMap);
       if (autoRestore) {
-        await autoRestoreSessions(store, path, updateStatusBar, terminalSessionMap);
+        await autoRestoreSessions(store, candidates, updateStatusBar, terminalSessionMap);
       }
       await autoLaunchPresets(store, updateStatusBar, terminalSessionMap);
       updateStatusBar();
@@ -548,10 +551,10 @@ async function startNewSession(
   terminalSessionMap.set(terminal, { sessionId, projectPath });
   log.info(`startNewSession: ${sessionId.slice(0, 8)} "${name}" cwd=${projectPath}`);
 
-  // Record PID for liveness checking on next startup
-  const pid = await terminal.processId;
-  if (pid != null) {
-    await store.upsert({ ...mapping, pid, pidCreatedAt: Date.now() });
+  // Record PID + real start time for liveness checking on next startup
+  const proc = await shellProcess(terminal);
+  if (proc) {
+    await store.upsert({ ...mapping, ...proc });
   }
 
   onUpdate();
@@ -618,10 +621,10 @@ async function resumeSession(
   terminalSessionMap.set(terminal, { sessionId, projectPath });
   log.info(`resumeSession: ${sessionId.slice(0, 8)} "${terminalName}" cwd=${projectPath}`);
 
-  // Record PID for liveness checking on next startup
-  const pid = await terminal.processId;
-  if (pid != null) {
-    await store.upsert({ ...mapping, pid, pidCreatedAt: Date.now() });
+  // Record PID + real start time for liveness checking on next startup
+  const proc = await shellProcess(terminal);
+  if (proc) {
+    await store.upsert({ ...mapping, ...proc });
   }
 
   onUpdate();
@@ -652,18 +655,100 @@ function resumeMapping(
   );
 }
 
+/** Shell PID and its real start time (falls back to now if the OS cannot tell) */
+async function shellProcess(terminal: vscode.Terminal): Promise<{ pid: number; pidCreatedAt: number } | undefined> {
+  const pid = await withTimeout(terminal.processId, 3000);
+  if (pid == null) return undefined;
+  return { pid, pidCreatedAt: (await getProcessStartTime(pid)) ?? Date.now() };
+}
+
+function withTimeout<T>(p: Thenable<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([
+    Promise.resolve(p),
+    new Promise<undefined>((r) => setTimeout(() => r(undefined), ms)),
+  ]);
+}
+
+/**
+ * Persistent terminals reconnect asynchronously after a reload / extension reinstall.
+ * Wait until no terminal has opened for `quietMs` (at most `maxMs`) before deciding what is missing.
+ */
+function waitForTerminalsToSettle(quietMs = 1200, maxMs = 5000): Promise<void> {
+  return new Promise((resolve) => {
+    let quiet: ReturnType<typeof setTimeout>;
+    const done = (): void => {
+      clearTimeout(quiet);
+      clearTimeout(hard);
+      sub.dispose();
+      resolve();
+    };
+    const arm = (): void => {
+      clearTimeout(quiet);
+      quiet = setTimeout(done, quietMs);
+    };
+    const sub = vscode.window.onDidOpenTerminal(arm);
+    const hard = setTimeout(done, maxMs);
+    arm();
+  });
+}
+
+/**
+ * Startup reconciliation of "active" sessions (runs even with autoRestore off):
+ * re-attach terminals that are still open (same shell PID), skip sessions running elsewhere,
+ * return the ones that really need restoring.
+ */
+async function reconcileActiveSessions(
+  store: SessionStore,
+  projectPath: string,
+  terminalSessionMap: TerminalSessionMap,
+): Promise<SessionMapping[]> {
+  await waitForTerminalsToSettle();
+  const { running, restorable } = await store.partitionActiveByLiveness(projectPath);
+  const terminals = await Promise.all(
+    vscode.window.terminals.map(async (t) => ({ terminal: t, name: t.name, pid: await withTimeout(t.processId, 2000) })),
+  );
+  const decisions = planRestore({
+    active: [...running, ...restorable],
+    aliveIds: new Set(running.map((m) => m.sessionId)),
+    terminals,
+    runningClaudeIds: findRunningClaudeSessionIds(),
+  });
+
+  const toRestore: SessionMapping[] = [];
+  for (const d of decisions) {
+    const id = d.mapping.sessionId.slice(0, 8);
+    if (d.kind === "bind") {
+      const t = terminals.find((x) => x.pid === d.mapping.pid)?.terminal;
+      if (!t) continue;
+      terminalSessionMap.set(t, { sessionId: d.mapping.sessionId, projectPath: d.mapping.projectPath });
+      // Also heal pidCreatedAt recorded wrongly by 2.1.0 adopt (adopt time instead of shell start)
+      const realStart = d.mapping.pid !== undefined ? await getProcessStartTime(d.mapping.pid) : undefined;
+      const fixStart = realStart !== undefined && Math.abs(realStart - (d.mapping.pidCreatedAt ?? 0)) > 5000;
+      if (t.name !== d.mapping.terminalName || fixStart) {
+        await store.upsert({ ...d.mapping, terminalName: t.name, ...(fixStart ? { pidCreatedAt: realStart } : {}) });
+      }
+      log.info(`startup: ${id} re-attached to open terminal "${t.name}" (pid ${d.mapping.pid})`);
+    } else if (d.kind === "skip") {
+      log.info(`startup: ${id} not restored — ${d.reason}`);
+    } else {
+      toRestore.push(d.mapping);
+    }
+  }
+  return toRestore;
+}
+
 /** Auto-restore sessions that were active when VSCode died */
 async function autoRestoreSessions(
   store: SessionStore,
-  projectPath: string,
+  candidates: readonly SessionMapping[],
   onUpdate: () => void,
   terminalSessionMap: TerminalSessionMap,
 ): Promise<void> {
   const maxRestore = Math.max(0, cfg().get<number>("maxAutoRestore", 10));
   const maxAgeHours = cfg().get<number>("autoRestoreMaxAge", 24);
   const cutoff = Date.now() - maxAgeHours * 60 * 60 * 1000;
-  const { running, restorable: all } = await store.partitionActiveByLiveness(projectPath);
-  log.info(`autoRestore: ${all.length} interrupted, ${running.length} still running elsewhere`);
+  const all = candidates;
+  log.info(`autoRestore: ${all.length} interrupted session(s) to restore`);
   if (all.length === 0) return;
 
   // Too old to auto-restore → demote to inactive (still resumable from the menu).
@@ -686,11 +771,8 @@ async function autoRestoreSessions(
 
   let restored = 0;
   for (const mapping of toRestore) {
-    // Skip if the terminal already exists (e.g. detach → attach from another window)
-    const alreadyExists = vscode.window.terminals.some(
-      (t) => t.name === mapping.terminalName,
-    );
-    if (alreadyExists) continue;
+    // Re-check: a terminal with this name may have appeared meanwhile
+    if (vscode.window.terminals.some((t) => t.name === mapping.terminalName)) continue;
 
     if (await resumeMapping(store, mapping, onUpdate, terminalSessionMap, true)) {
       restored++;
@@ -972,7 +1054,9 @@ async function adoptSession(
     presetLabel: pickedTerminal.name,
     adopted: true,
   };
-  const pid = await pickedTerminal.processId;
+  // The adopted shell started long before now → record its REAL start time
+  // (recording Date.now() made it look like a reused PID → "dead" → restored twice, fixed in 2.1.1)
+  const proc = await shellProcess(pickedTerminal);
   await store.upsert({
     terminalName: pickedTerminal.name,
     sessionId: target.sessionId,
@@ -980,7 +1064,7 @@ async function adoptSession(
     lastSeen: Date.now(),
     status: "active",
     ...(compactLaunch(launch) ? { launch: compactLaunch(launch) } : {}),
-    ...(pid != null ? { pid, pidCreatedAt: Date.now() } : {}),
+    ...(proc ?? {}),
   });
   terminalSessionMap.set(pickedTerminal, { sessionId: target.sessionId, projectPath: target.projectPath });
   log.info(`adopt: "${pickedTerminal.name}" → ${target.sessionId.slice(0, 8)} args=[${extraArgs.join(" ")}]`);
