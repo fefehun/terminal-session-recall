@@ -1,9 +1,13 @@
 import * as vscode from "vscode";
 import * as crypto from "node:crypto";
+import * as path from "node:path";
+import { execFileSync } from "node:child_process";
 import { SessionStore } from "./session-store";
 import { discoverSessions, isValidSessionId, lookupSessionFileSize, readSessionDisplayInfo, resolveDisplayName } from "./claude-dir";
 import type { SessionMapping } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
+import { buildClaudeCommand, wrapCommand, prefixedName, DEFAULT_SHELL_WRAPPER } from "./command-builder";
+import type { ClaudeCommandOptions } from "./command-builder";
 
 let log: vscode.LogOutputChannel;
 
@@ -154,10 +158,67 @@ function getProjectPath(): string | undefined {
   return folders[0].uri.fsPath;
 }
 
+function cfg(): vscode.WorkspaceConfiguration {
+  return vscode.workspace.getConfiguration("claudeResurrect");
+}
+
 function getClaudePath(): string {
-  return vscode.workspace
-    .getConfiguration("claudeResurrect")
-    .get<string>("claudePath", "claude");
+  return cfg().get<string>("claudePath", "claude");
+}
+
+function getClaudeArgs(): readonly string[] {
+  const v = cfg().get<unknown>("claudeArgs", []);
+  return Array.isArray(v) ? v.filter((a): a is string => typeof a === "string") : [];
+}
+
+function getUserName(): string | undefined {
+  return cfg().get<string>("userName", "").trim() || undefined;
+}
+
+function getShellWrapper(): string {
+  return cfg().get<string>("shellWrapper", DEFAULT_SHELL_WRAPPER);
+}
+
+/**
+ * When running as another user, that user's PATH may not contain `claude`,
+ * so resolve a bare command name to an absolute path in the extension host's PATH.
+ */
+function resolveClaudePathForWrap(claudePath: string): string {
+  if (path.isAbsolute(claudePath) || /\s/.test(claudePath)) return claudePath;
+  try {
+    const resolved = execFileSync("which", [claudePath], { encoding: "utf-8", timeout: 2000 }).trim();
+    return resolved || claudePath;
+  } catch {
+    return claudePath;
+  }
+}
+
+interface LaunchOptions {
+  readonly mode: ClaudeCommandOptions["mode"];
+  readonly cwd: string;
+  /** Extra args on top of the global claudeArgs (e.g. preset args) */
+  readonly extraArgs?: readonly string[];
+  /** Per-launch override; falls back to global userName */
+  readonly userName?: string;
+  /** Per-launch override; falls back to global shellWrapper */
+  readonly shellWrapper?: string;
+}
+
+/** Build the final shell command for a launch (claudeArgs + optional user wrapper). */
+function buildLaunchCommand(opts: LaunchOptions): string {
+  const userName = opts.userName || getUserName();
+  const claudePath = userName ? resolveClaudePathForWrap(getClaudePath()) : getClaudePath();
+  const cmd = buildClaudeCommand({
+    claudePath,
+    mode: opts.mode,
+    extraArgs: [...getClaudeArgs(), ...(opts.extraArgs ?? [])],
+  });
+  return wrapCommand({
+    cmd,
+    cwd: opts.cwd,
+    userName,
+    shellWrapper: opts.shellWrapper || getShellWrapper(),
+  });
 }
 
 async function startNewSession(
@@ -168,7 +229,7 @@ async function startNewSession(
 ): Promise<void> {
   const sessionId = crypto.randomUUID();
   const active = store.getActive(projectPath);
-  const name = `TS Recall #${active.length + 1}`;
+  const name = prefixedName(`TS Recall #${active.length + 1}`, getUserName());
 
   // Save to globalState BEFORE creating terminal (crash-safe)
   const mapping: SessionMapping = {
@@ -186,7 +247,7 @@ async function startNewSession(
     isTransient: true,
   });
   terminal.show();
-  terminal.sendText(`${getClaudePath()} --session-id ${sessionId}`);
+  terminal.sendText(buildLaunchCommand({ mode: { kind: "new", sessionId }, cwd: projectPath }));
   terminalSessionMap.set(terminal, sessionId);
 
   // Record PID for liveness checking on next startup
@@ -221,7 +282,7 @@ async function resumeSession(
     return;
   }
 
-  const terminalName = `TS Recall: ${displayName.slice(0, 30)}`;
+  const terminalName = prefixedName(`TS Recall: ${displayName.slice(0, 30)}`, getUserName());
 
   const mapping: SessionMapping = {
     terminalName,
@@ -234,7 +295,7 @@ async function resumeSession(
 
   const config = vscode.workspace.getConfiguration("claudeResurrect");
   const action = config.get<ResumeDialogAction>("resumeDialogAction", "summary");
-  const command = `${getClaudePath()} --resume ${sessionId}`;
+  const command = buildLaunchCommand({ mode: { kind: "resume", sessionId }, cwd: projectPath });
 
   const terminal = vscode.window.createTerminal({
     name: terminalName,
@@ -480,7 +541,11 @@ async function showQuickPick(
         cwd: projectPath,
         isTransient: true,
       });
-      executeClaudeCommand(terminal, `${getClaudePath()} --continue`, { action, isAutoRestore: false });
+      executeClaudeCommand(
+        terminal,
+        buildLaunchCommand({ mode: { kind: "continue" }, cwd: projectPath }),
+        { action, isAutoRestore: false },
+      );
       terminal.show();
       break;
     }

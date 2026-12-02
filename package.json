@@ -76,6 +76,24 @@
             "Show a VS Code picker to let you choose each time"
           ],
           "description": "How to handle Claude CLI's large-session resume dialog (v2.1.90+)"
+        },
+        "claudeResurrect.claudeArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra CLI arguments passed to every Claude session, one argument per item (e.g. [\"--model\", \"opus\"]). Each item is shell-escaped."
+        },
+        "claudeResurrect.userName": {
+          "type": "string",
+          "default": "",
+          "description": "Run Claude sessions as this system user (via shellWrapper). Empty = current user. Also shown as [user] prefix in terminal names."
+        },
+        "claudeResurrect.shellWrapper": {
+          "type": "string",
+          "default": "su - {user} -c {script}",
+          "markdownDescription": "Command template used when `userName` is set. Placeholders: `{user}`, `{cwd}` (escaped), `{cmd}` (raw claude command), `{script}` (`cd <cwd> && <cmd>` escaped as one shell word — use it after `-c`). Empty = no wrapping. Example: `sudo -iu {user} bash -c {script}`"
         }
       }
     }
@@ -97,5 +115,17 @@
     "eslint": "^9.0.0",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In untrusted workspaces, workspace-level values of command-related settings are ignored and presets are not auto-launched.",
+      "restrictedConfigurations": [
+        "claudeResurrect.claudePath",
+        "claudeResurrect.claudeArgs",
+        "claudeResurrect.userName",
+        "claudeResurrect.shellWrapper"
+      ]
+    }
   }
 }
