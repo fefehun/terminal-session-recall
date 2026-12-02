@@ -35,3 +35,17 @@ jobs:
           name: vsix
           path: "*.vsix"
           retention-days: 14
+
+  integration:
+    # Isolated VS Code (temp HOME / CLAUDE_CONFIG_DIR / user-data-dir) + fake claude, two launches = restart
+    runs-on: ubuntu-latest
+    needs: quality-gate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npm ci
+      - run: npm run test:integration:ci

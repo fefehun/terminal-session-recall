@@ -11,11 +11,20 @@ Fork of upstream 1.1.0. Not published to the Marketplace.
 - Add: terminal rename sync (session store + preset), status bar tooltip
 - Add: sessions remember launch params, so auto-restore relaunches presets identically
 - Add: `maxAutoRestore` and `maxQuickPickSessions` settings
+- Fix: **auto-restore after a full VS Code restart never worked** for sessions the extension launched
+  (upstream ran `pruneDeadProcesses` first, which demoted exactly those sessions because their shells die
+  with VS Code — upstream #57 vs #82). Now: interrupted sessions are restored unless their terminal
+  process is still running elsewhere; a `claude` that exits inside an open terminal is detected via
+  shell integration and marked completed (so it is not restored) — found by the new integration tests
+- Fix: user-renamed terminals keep their name when restored
+- Add: `Launch Session Preset` accepts a preset label argument (keybindings)
 - Fix: `autoRestoreMaxAge` was declared but ignored — now limits auto-restore by last activity
 - Fix: path matching is separator-aware (`/app` no longer matches `/app-x`)
 - Security: Workspace Trust — command-related settings are restricted; no auto-launch in untrusted workspaces
 - Build: `@vscode/vsce` dev dependency, `vscode:prepublish`, `.vsix` slimmed from 7.8 MB to 1 MB
 - Test: Claude CLI 2.1.334 contract tests, `npm run check:cli`; CI on Linux + Windows, weekly latest-CLI check
+- Test: isolated temp Claude home, fake `claude`/`su`, real-process tests, VS Code integration tests in Docker
+  (two launches = restart), all without touching real sessions
 - Docs: README rewritten (accurate data-access section), Hungarian CLAUDE.md, `docs/cli-compatibility.md`
 
 ## 1.1.0 (pre-release)

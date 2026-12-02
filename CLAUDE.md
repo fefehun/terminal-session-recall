@@ -22,19 +22,36 @@ npm run check:cli   # a telepített Claude CLI kompatibilitásának ellenőrzés
 
 **Minőségkapu** (minden munka végén kötelező): `npm run typecheck && npm run test && npm run compile`
 
+Integrációs tesztek (valódi VS Code Dockerben, ~3 perc): `npm run test:integration`
+— viselkedést érintő változásnál (indítás, visszaállítás, presetek, adopt, terminál-életciklus) futtasd.
+
+## Tesztelési szabályok (izoláció)
+
+- **Teszt soha nem érheti el a valódi `~/.claude`-ot, a futó VS Code-ot vagy a valódi `claude`-ot.**
+  A `test/setup.ts` minden futáshoz ideiglenes `HOME`/`USERPROFILE`/`CLAUDE_CONFIG_DIR`-t állít, és leáll,
+  ha a valódi home látszik.
+- Fájlrendszeres teszt: `test/helpers/claude-home.ts` (`makeClaudeHome`, `addHistory`, `addSession`) — valódi
+  fájlok ideiglenes mappában, fs-mock helyett.
+- CLI helyett: `test/fake-bin/claude` (argv/cwd naplózás, resume-dialógus, `--fake-exit`), `test/fake-su/su`.
+  Segédek: `test/helpers/fake-claude.ts`.
+- Valódi folyamatot indító teszt saját process groupot indít, és `afterEach`-ben SIGKILL-lel takarít.
+- Integráció: `test/integration/` — két VS Code-indítás (újraindítás szimulálása); a `globalState`
+  tesztmódban memóriában él, ezért a `TSR_TEST_STATE_FILE` kapcsoló fájlba menti (csak tesztben aktív).
+- A valódi gépen csak a `npm run check:cli` olvas (`~/.claude`, csak szerkezetet ír ki).
+
 Kiadás: `/vsix-release` skill (`.claude/skills/vsix-release/`).
 
 ## Architektúra
 
 | Fájl | Szerep | Vitest |
 |------|--------|:-:|
-| `extension.ts` | vscode API: parancsok, menü, terminálok, auto-restore, presetek, adopt, rename-szinkron | csak aktiválás (mock) |
+| `extension.ts` | vscode API: parancsok, menü, terminálok, auto-restore, presetek, adopt, rename-szinkron | integrációs (Docker) |
 | `claude-dir.ts` | **egyetlen** `~/.claude/` hozzáférés (csak olvasás) | ✅ |
 | `session-store.ts` | munkamenet-nyilvántartás (globalState, persist callback DI) | ✅ |
 | `command-builder.ts` | shell-parancs építés, escape, `shellWrapper` | ✅ (valódi shell-lel is) |
 | `process-inspector.ts` | Linux `/proc` bejárás (adopt) | ✅ (fake procfs) |
 | `preset-utils.ts` | preset validálás, átnevezés | ✅ |
-| `preset-webview.ts` | Manage Presets webview | ❌ (F5) |
+| `preset-webview.ts` | Manage Presets webview | ❌ (F5 / kézi) |
 | `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
 | `normalize-path.ts` | útvonal-normalizálás, `isSameOrSubPath` | ✅ |
 

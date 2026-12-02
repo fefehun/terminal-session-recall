@@ -1,5 +1,6 @@
 node_modules/
 out/
-*.vsix
-.vscode-test/
+out-test/
 .vsce-pat
+.vscode-test/
+*.vsix

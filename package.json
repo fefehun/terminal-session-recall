@@ -182,13 +182,16 @@
     "lint": "eslint src/",
     "test": "vitest run",
     "package": "vsce package",
-    "check:cli": "node scripts/check-cli-compat.mjs"
+    "check:cli": "node scripts/check-cli-compat.mjs",
+    "test:integration": "node test/integration/docker.mjs",
+    "test:integration:ci": "npm run compile && node test/integration/build.mjs && xvfb-run -a node out-test/runTest.js"
   },
   "devDependencies": {
     "@types/node": "^25.5.0",
     "@types/vscode": "^1.96.0",
     "@typescript-eslint/eslint-plugin": "^8.57.2",
     "@typescript-eslint/parser": "^8.0.0",
+    "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.27.4",
     "eslint": "^9.0.0",

@@ -23,3 +23,5 @@ art/ui-overview*.png
 scripts/
 test/
 tsconfig.test.json
+out-test/
+.vscode-test/

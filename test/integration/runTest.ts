@@ -1,0 +1,129 @@
+/**
+ * Launches an isolated VS Code (twice, to test restart) with the extension under development.
+ * Everything lives in a temp sandbox: HOME, CLAUDE_CONFIG_DIR, user-data-dir, extensions-dir,
+ * workspace. `claude` is the fake from test/fake-bin. Intended to run inside the Docker image
+ * (npm run test:integration) or in CI under xvfb.
+ */
+import { runTests } from "@vscode/test-electron";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+const REPO = path.resolve(__dirname, "..");
+const FAKE_CLAUDE = path.join(REPO, "test/fake-bin/claude");
+export const PRESET_ID = "11111111-1111-4111-8111-111111111111";
+export const ADOPT_ID = "22222222-2222-4222-8222-222222222222";
+
+const slug = (p: string): string => p.replace(/[^a-zA-Z0-9]/g, "-");
+
+function seedSession(claudeDir: string, cwd: string, id: string): void {
+  const d = path.join(claudeDir, "projects", slug(cwd));
+  fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, `${id}.jsonl`),
+    JSON.stringify({ type: "user", message: { role: "user", content: `seed ${id.slice(0, 8)}` }, sessionId: id, cwd }) + "\n");
+  fs.appendFileSync(path.join(claudeDir, "history.jsonl"),
+    JSON.stringify({ display: `seed ${id.slice(0, 8)}`, pastedContents: {}, timestamp: Date.now(), project: cwd, sessionId: id }) + "\n");
+}
+
+async function main(): Promise<void> {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "tsr-it-"));
+  const home = path.join(sandbox, "home");
+  const claudeDir = path.join(home, ".claude");
+  const workspace = path.join(sandbox, "workspace");
+  const apiDir = path.join(workspace, "api");
+  const userData = path.join(sandbox, "user-data");
+  const extDir = path.join(sandbox, "extensions");
+  const stateFile = path.join(sandbox, "state.json");
+  for (const d of [home, claudeDir, apiDir, userData, extDir, path.join(workspace, ".vscode")]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+  seedSession(claudeDir, apiDir, PRESET_ID);
+  seedSession(claudeDir, workspace, ADOPT_ID);
+
+  const writeSettings = (log: string): void => {
+    const termEnv = {
+      HOME: home,
+      CLAUDE_CONFIG_DIR: claudeDir,
+      FAKE_CLAUDE_LOG: log,
+      FAKE_CLAUDE_STAY_MS: "600000",
+      FAKE_CLAUDE_WRITE_SESSIONS: "1",
+      PATH: `${path.dirname(FAKE_CLAUDE)}:${process.env.PATH}`,
+    };
+    // Keep presets written by the extension (adopt) between phases
+    const file = path.join(workspace, ".vscode/settings.json");
+    const prev = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown>) : {};
+    fs.writeFileSync(file, JSON.stringify({
+      "claudeResurrect.sessionPresets": [
+        { label: "API preset", cwd: apiDir, sessionId: PRESET_ID, args: ["--model", "sonnet"], autoLaunch: true },
+        { label: "Quick exit", cwd: workspace, args: ["--fake-exit"] },
+      ],
+      ...prev,
+      "claudeResurrect.claudePath": FAKE_CLAUDE,
+      "terminal.integrated.env.linux": termEnv,
+      "terminal.integrated.defaultProfile.linux": "bash",
+      "terminal.integrated.profiles.linux": { bash: { path: "/bin/bash" } },
+      "terminal.integrated.shellIntegration.enabled": true,
+    }, null, 2));
+  };
+
+  // The VS Code process tree inherits this env (terminals included)
+  process.env.HOME = home;
+  process.env.CLAUDE_CONFIG_DIR = claudeDir;
+
+  let failed = false;
+  for (const phase of ["1", "2"]) {
+    const log = path.join(sandbox, `claude-phase${phase}.jsonl`);
+    writeSettings(log);
+    console.log(`\n=== Integration phase ${phase} ===`);
+    try {
+      await runTests({
+        extensionDevelopmentPath: REPO,
+        extensionTestsPath: path.join(__dirname, "suite/index.js"),
+        cachePath: process.env.TSR_VSCODE_CACHE,
+        version: process.env.TSR_VSCODE_VERSION ?? "stable",
+        launchArgs: [
+          workspace,
+          "--user-data-dir", userData,
+          "--extensions-dir", extDir,
+          "--disable-workspace-trust",
+          "--disable-extensions",
+          "--skip-welcome",
+          "--skip-release-notes",
+          "--disable-gpu",
+          "--no-sandbox",
+        ],
+        extensionTestsEnv: {
+          TSR_PHASE: phase,
+          TSR_TEST_STATE_FILE: path.join(sandbox, "globalState.json"),
+          TSR_LOG: log,
+          TSR_STATE: stateFile,
+          TSR_WORKSPACE: workspace,
+          TSR_API_DIR: apiDir,
+          TSR_FAKE_CLAUDE: FAKE_CLAUDE,
+          TSR_PRESET_ID: PRESET_ID,
+          TSR_ADOPT_ID: ADOPT_ID,
+        },
+      });
+      const gs = path.join(userData, "User/globalStorage");
+      if (fs.existsSync(gs)) {
+        for (const f of fs.readdirSync(gs)) {
+          const full = path.join(gs, f);
+          const st = fs.statSync(full);
+          const hit = st.isFile() && fs.readFileSync(full).includes("claudeResurrectMappings");
+          console.log(`    [diag] globalStorage/${f} size=${st.size}${hit ? " (contains claudeResurrectMappings)" : ""}`);
+        }
+      } else {
+        console.log("    [diag] no globalStorage dir");
+      }
+    } catch (e) {
+      console.error(`Phase ${phase} failed: ${e instanceof Error ? e.message : String(e)}`);
+      failed = true;
+      break;
+    }
+  }
+  if (process.env.TSR_KEEP_SANDBOX !== "1") fs.rmSync(sandbox, { recursive: true, force: true });
+  else console.log(`sandbox kept: ${sandbox}`);
+  process.exit(failed ? 1 : 0);
+}
+
+void main();

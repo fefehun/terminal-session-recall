@@ -4,7 +4,10 @@
 //   FAKE_CLAUDE_LOG     append one JSON line per invocation {argv, cwd, uid, pid, answer?}
 //   FAKE_CLAUDE_DIALOG  "1" → print the resume dialog for --resume and wait for one stdin line
 //   FAKE_CLAUDE_STAY_MS keep running this long (process inspection tests); default 0
+//   argument --fake-exit  exit immediately (simulates the user quitting claude with /exit)
 //   FAKE_CLAUDE_VERSION version string for --version
+//   FAKE_CLAUDE_WRITE_SESSIONS "1" → like the real CLI, create/append
+//       $CLAUDE_CONFIG_DIR/projects/<slug(cwd)>/<id>.jsonl and history.jsonl (needs CLAUDE_CONFIG_DIR)
 "use strict";
 const fs = require("fs");
 const argv = process.argv.slice(2);
@@ -23,6 +26,24 @@ if (argv[0] === "--help") {
   ].join("\n"));
   process.exit(0);
 }
+
+function writeSession() {
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  if (process.env.FAKE_CLAUDE_WRITE_SESSIONS !== "1" || !dir) return;
+  const path = require("path");
+  const i = argv.findIndex((a) => a === "--session-id" || a === "--resume");
+  if (i < 0 || !argv[i + 1]) return;
+  const id = argv[i + 1];
+  const cwd = process.cwd();
+  const projDir = path.join(dir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  fs.mkdirSync(projDir, { recursive: true });
+  const prompt = `fake prompt ${id.slice(0, 8)}`;
+  fs.appendFileSync(path.join(projDir, `${id}.jsonl`),
+    JSON.stringify({ type: "user", message: { role: "user", content: prompt }, sessionId: id, cwd }) + "\n");
+  fs.appendFileSync(path.join(dir, "history.jsonl"),
+    JSON.stringify({ display: prompt, pastedContents: {}, timestamp: Date.now(), project: cwd, sessionId: id }) + "\n");
+}
+writeSession();
 
 const record = { argv, cwd: process.cwd(), uid: process.getuid ? process.getuid() : null, pid: process.pid };
 const log = (extra) => {
@@ -50,5 +71,5 @@ if (process.env.FAKE_CLAUDE_DIALOG === "1" && argv.includes("--resume")) {
   });
 } else {
   log({});
-  stay();
+  if (!argv.includes("--fake-exit")) stay();
 }
