@@ -67,7 +67,8 @@
         "claudeResurrect.autoRestoreMaxAge": {
           "type": "number",
           "default": 24,
-          "description": "Maximum age (hours) of sessions to auto-restore"
+          "description": "Only auto-restore sessions active within this many hours (based on last activity). Older ones stay resumable from the menu. 0 = no limit.",
+          "minimum": 0
         },
         "claudeResurrect.claudePath": {
           "type": "string",
@@ -157,11 +158,24 @@
               }
             }
           }
+        },
+        "claudeResurrect.maxAutoRestore": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "description": "Maximum number of sessions restored automatically on startup."
+        },
+        "claudeResurrect.maxQuickPickSessions": {
+          "type": "number",
+          "default": 20,
+          "minimum": 1,
+          "description": "Maximum number of resumable/completed sessions shown in the menu."
         }
       }
     }
   },
   "scripts": {
+    "vscode:prepublish": "npm run compile",
     "compile": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
@@ -174,6 +188,7 @@
     "@types/vscode": "^1.96.0",
     "@typescript-eslint/eslint-plugin": "^8.57.2",
     "@typescript-eslint/parser": "^8.0.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.27.4",
     "eslint": "^9.0.0",
     "typescript": "^5.7.0",

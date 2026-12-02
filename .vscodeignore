@@ -15,3 +15,8 @@ art/icon-draft-*
 art/icon-new.png
 art/icon-old.png
 art/icon-v2.png
+.github/
+out/**/*.map
+art/demo.gif
+art/*.svg
+art/ui-overview*.png

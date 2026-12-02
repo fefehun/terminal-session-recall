@@ -9,6 +9,7 @@ import {
   findMostRecentSessionId,
   isValidSessionId,
   lookupSessionFileSize,
+  lookupSessionMtime,
   readSessionDisplayInfo,
   readSessionLaunchHints,
   resolveDisplayName,
@@ -441,9 +442,25 @@ async function autoRestoreSessions(
   onUpdate: () => void,
   terminalSessionMap: TerminalSessionMap,
 ): Promise<void> {
-  const maxRestore = cfg().get<number>("maxAutoRestore", 10);
-  const active = store.getActive(projectPath);
-  log.info(`autoRestore: ${active.length} active session(s) found`);
+  const maxRestore = Math.max(0, cfg().get<number>("maxAutoRestore", 10));
+  const maxAgeHours = cfg().get<number>("autoRestoreMaxAge", 24);
+  const cutoff = Date.now() - maxAgeHours * 60 * 60 * 1000;
+  const all = store.getActive(projectPath);
+  log.info(`autoRestore: ${all.length} active session(s) found`);
+  if (all.length === 0) return;
+
+  // Too old to auto-restore → demote to inactive (still resumable from the menu).
+  // Activity = latest of our lastSeen and the session file's mtime (long-running sessions).
+  const active: SessionMapping[] = [];
+  for (const m of all) {
+    const lastActivity = Math.max(m.lastSeen, lookupSessionMtime(m.projectPath, m.sessionId));
+    if (maxAgeHours > 0 && lastActivity < cutoff) {
+      log.info(`autoRestore: ${m.sessionId.slice(0, 8)} older than ${maxAgeHours}h, marking inactive`);
+      await store.markInactiveBySessionId(m.sessionId, m.projectPath);
+    } else {
+      active.push(m);
+    }
+  }
   if (active.length === 0) return;
 
   const toRestore = active.slice(0, maxRestore);
@@ -760,7 +777,7 @@ async function showQuickPick(
   onUpdate: () => void,
   terminalSessionMap: TerminalSessionMap,
 ): Promise<void> {
-  const QUICK_PICK_LIMIT = 20;
+  const QUICK_PICK_LIMIT = Math.max(1, cfg().get<number>("maxQuickPickSessions", 20));
 
   const activeItems = store.getActive(projectPath);
   const allByProject = store.getByProject(projectPath);

@@ -496,3 +496,33 @@ describe("parseLaunchHints", () => {
     expect(parseLaunchHints(JSON.stringify({ type: "user", permissionMode: "default" }))).toEqual([]);
   });
 });
+
+describe("lookupSessionMtime / findMostRecentSessionId", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("returns session file mtime, 0 for invalid id or symlink", async () => {
+    const { lookupSessionMtime } = await import("./claude-dir");
+    vi.mocked(fs.lstatSync).mockImplementation(
+      () => ({ isSymbolicLink: () => false, mtimeMs: 1234 }) as unknown as fs.Stats,
+    );
+    expect(lookupSessionMtime("/w/app", UUID_A)).toBe(1234);
+    expect(lookupSessionMtime("/w/app", "bad")).toBe(0);
+    vi.mocked(fs.lstatSync).mockImplementation(() => makeSymlinkStatsMock());
+    expect(lookupSessionMtime("/w/app", UUID_A)).toBe(0);
+  });
+
+  it("picks the newest valid session file", async () => {
+    const { findMostRecentSessionId } = await import("./claude-dir");
+    const mtimes: Record<string, number> = { [`${UUID_A}.jsonl`]: 10, [`${UUID_B}.jsonl`]: 30, [`${UUID_C}.jsonl`]: 20 };
+    vi.mocked(fs.lstatSync).mockImplementation((p) => {
+      const name = path.basename(String(p));
+      return { isSymbolicLink: () => false, mtimeMs: mtimes[name] ?? 0 } as unknown as fs.Stats;
+    });
+    vi.mocked(fs.readdirSync).mockReturnValue(
+      [...Object.keys(mtimes), "notes.txt", "x.jsonl"] as unknown as ReturnType<typeof fs.readdirSync>,
+    );
+    expect(findMostRecentSessionId("/w/app")).toBe(UUID_B);
+  });
+});
