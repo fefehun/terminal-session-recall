@@ -1,4 +1,4 @@
-# Terminal Session Recall — fefehun fork
+# Terminal Session Recall (fefehun)
 
 > Unofficial VS Code extension — automatically restore Claude Code CLI sessions after restart.
 >

@@ -1,4 +1,4 @@
-# Terminal Session Recall (fefehun fork) — Claude Code szabályok
+# Terminal Session Recall (fefehun) — Claude Code szabályok
 
 ## Projekt
 

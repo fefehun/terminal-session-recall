@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 (fefehun fork)
+## 2.0.0 (fefehun)
 
 Fork of upstream 1.1.0. Not published to the Marketplace.
 
