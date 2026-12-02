@@ -67,8 +67,14 @@ describe("history + sessions on disk", () => {
 
 describe("project dir resolution", () => {
   it("falls back to case-insensitive dir match", () => {
-    fs.mkdirSync(path.join(h.dir, "projects", "-HOME-U-APP"), { recursive: true });
-    expect(findProjectDir(APP)).toBe(path.join(h.dir, "projects", "-HOME-U-APP"));
+    const upper = path.join(h.dir, "projects", "-HOME-U-APP");
+    fs.mkdirSync(upper, { recursive: true });
+    const found = findProjectDir(APP);
+    // On case-insensitive filesystems (Windows, default macOS) the exact-slug path already resolves
+    // to the same directory, so compare case-insensitively there.
+    const caseInsensitiveFs = fs.existsSync(path.join(h.dir, "projects", "-home-u-app"));
+    if (caseInsensitiveFs) expect(found?.toLowerCase()).toBe(upper.toLowerCase());
+    else expect(found).toBe(upper);
   });
 
   it("ignores a symlinked project dir and symlinked session files", () => {
