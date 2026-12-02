@@ -71,14 +71,17 @@ async function main(): Promise<void> {
   process.env.CLAUDE_CONFIG_DIR = claudeDir;
 
   let failed = false;
-  for (const phase of ["1", "2"]) {
+  // TSR_SUITE / TSR_PHASES allow running experiments (e.g. experiments/terminal-order.js, phase "1")
+  const phases = (process.env.TSR_PHASES ?? "1,2").split(",");
+  const suite = path.join(__dirname, process.env.TSR_SUITE ?? "suite/index.js");
+  for (const phase of phases) {
     const log = path.join(sandbox, `claude-phase${phase}.jsonl`);
     writeSettings(log);
     console.log(`\n=== Integration phase ${phase} ===`);
     try {
       await runTests({
         extensionDevelopmentPath: REPO,
-        extensionTestsPath: path.join(__dirname, "suite/index.js"),
+        extensionTestsPath: suite,
         cachePath: process.env.TSR_VSCODE_CACHE,
         version: process.env.TSR_VSCODE_VERSION ?? "stable",
         launchArgs: [

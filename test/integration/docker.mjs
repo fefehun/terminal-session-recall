@@ -27,6 +27,8 @@ const docker = spawn("docker", [
   "-v", "tsr-vscode-cache:/cache",
   "-e", "TSR_VSCODE_CACHE=/cache",
   ...(process.env.TSR_KEEP_SANDBOX ? ["-e", "TSR_KEEP_SANDBOX=1"] : []),
+  ...(process.env.TSR_SUITE ? ["-e", `TSR_SUITE=${process.env.TSR_SUITE}`] : []),
+  ...(process.env.TSR_PHASES ? ["-e", `TSR_PHASES=${process.env.TSR_PHASES}`] : []),
   image, "bash", "-c", inner,
 ], { stdio: ["pipe", "inherit", "inherit"] });
 tar.stdout.pipe(docker.stdin);

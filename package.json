@@ -335,7 +335,8 @@
     "package": "vsce package",
     "check:cli": "node scripts/check-cli-compat.mjs",
     "test:integration": "node test/integration/docker.mjs",
-    "test:integration:ci": "npm run compile && node test/integration/build.mjs && xvfb-run -a node out-test/runTest.js"
+    "test:integration:ci": "npm run compile && node test/integration/build.mjs && xvfb-run -a node out-test/runTest.js",
+    "experiment:terminal-order": "TSR_SUITE=experiments/terminal-order.js TSR_PHASES=1 node test/integration/docker.mjs"
   },
   "devDependencies": {
     "@types/node": "^25.5.0",
