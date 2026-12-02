@@ -332,22 +332,21 @@ export function readSessionLaunchHints(projectPath: string, sessionId: string): 
   }
 }
 
-/** Pure part of readSessionLaunchHints (exported for tests) */
+/**
+ * Pure part of readSessionLaunchHints (exported for tests).
+ * Only permissionMode is recorded by the CLI (verified on 2.1.334: top-level field on
+ * `user` and `permission-mode` entries). The model is NOT recorded at top level, so no
+ * --model is inferred — set it via claudeArgs / preset args instead.
+ */
 export function parseLaunchHints(content: string): string[] {
-  let bypass = false;
-  let model: string | undefined;
   for (const line of content.split("\n")) {
     if (!line) continue;
     try {
-      const entry = JSON.parse(line) as { permissionMode?: unknown; model?: unknown };
-      if (entry.permissionMode === "bypassPermissions") bypass = true;
-      if (model === undefined && typeof entry.model === "string" && entry.model) model = entry.model;
+      const entry = JSON.parse(line) as { permissionMode?: unknown };
+      if (entry.permissionMode === "bypassPermissions") return ["--dangerously-skip-permissions"];
     } catch {
       // truncated / malformed line
     }
   }
-  return [
-    ...(bypass ? ["--dangerously-skip-permissions"] : []),
-    ...(model ? ["--model", model] : []),
-  ];
+  return [];
 }

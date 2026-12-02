@@ -181,7 +181,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/",
     "test": "vitest run",
-    "package": "vsce package"
+    "package": "vsce package",
+    "check:cli": "node scripts/check-cli-compat.mjs"
   },
   "devDependencies": {
     "@types/node": "^25.5.0",

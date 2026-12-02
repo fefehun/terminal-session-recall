@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+// Read-only smoke check of the installed Claude CLI against what this extension relies on.
+// Prints structure only (keys, counts) — never prompt or conversation content.
+// Usage: npm run check:cli [-- <claudePath>]
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+const claude = process.argv[2] ?? "claude";
+const claudeDir = path.join(os.homedir(), ".claude");
+let failed = 0;
+const ok = (m) => console.log(`  ✓ ${m}`);
+const bad = (m) => { failed++; console.log(`  ✗ ${m}`); };
+const warn = (m) => console.log(`  ! ${m}`);
+
+console.log("Claude CLI");
+let help = "";
+try {
+  ok(`version: ${execFileSync(claude, ["--version"], { encoding: "utf-8" }).trim()}`);
+  help = execFileSync(claude, ["--help"], { encoding: "utf-8" });
+} catch (e) {
+  bad(`cannot run "${claude}": ${e.message}`);
+}
+for (const flag of ["--session-id", "--resume", "--continue"]) {
+  help.includes(flag) ? ok(`flag ${flag}`) : bad(`flag ${flag} missing from --help`);
+}
+
+console.log("~/.claude/history.jsonl");
+const histPath = path.join(claudeDir, "history.jsonl");
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+let lastEntry;
+if (!fs.existsSync(histPath)) {
+  bad("missing");
+} else {
+  const lines = fs.readFileSync(histPath, "utf-8").trim().split("\n").slice(-200);
+  let good = 0;
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (typeof e.display === "string" && typeof e.timestamp === "number" &&
+          typeof e.project === "string" && uuid.test(e.sessionId ?? "")) { good++; lastEntry = e; }
+    } catch { /* ignore */ }
+  }
+  good > 0 ? ok(`${good}/${lines.length} recent entries have display/timestamp/project/sessionId`)
+           : bad("no entry has the expected fields");
+}
+
+console.log("~/.claude/projects/<slug>/<sessionId>.jsonl");
+if (lastEntry) {
+  const slug = lastEntry.project.replace(/[^a-zA-Z0-9]/g, "-");
+  const dir = path.join(claudeDir, "projects", slug);
+  if (!fs.existsSync(dir)) {
+    bad(`slug dir for latest project not found (slug scheme changed?)`);
+  } else {
+    ok("slug scheme matches");
+    const file = path.join(dir, `${lastEntry.sessionId}.jsonl`);
+    if (!fs.existsSync(file)) {
+      warn("latest session file not found (session may have had no conversation)");
+    } else {
+      const types = new Set();
+      let userWithContent = false, permissionMode = false;
+      for (const l of fs.readFileSync(file, "utf-8").split("\n")) {
+        try {
+          const e = JSON.parse(l);
+          types.add(e.type);
+          if (e.type === "user" && e.message?.content !== undefined) userWithContent = true;
+          if ("permissionMode" in e) permissionMode = true;
+        } catch { /* ignore */ }
+      }
+      userWithContent ? ok("user entries carry message.content (first prompt)") : bad("no user entry with message.content");
+      permissionMode ? ok("permissionMode field present (adopt hints)") : warn("no permissionMode field seen");
+      types.has("custom-title") ? ok("custom-title entries present") : warn("no custom-title entry in this session (fine if never renamed)");
+      console.log(`    entry types: ${[...types].filter(Boolean).sort().join(", ")}`);
+    }
+  }
+}
+
+console.log(failed ? `\n${failed} check(s) FAILED — see docs/cli-compatibility.md` : "\nAll required checks passed.");
+process.exit(failed ? 1 : 0);

@@ -481,14 +481,13 @@ describe("resolveDisplayName", () => {
 });
 
 describe("parseLaunchHints", () => {
-  it("infers bypass permissions and model", async () => {
+  it("infers bypass permissions (permission-mode entry, truncated tail)", async () => {
     const { parseLaunchHints } = await import("./claude-dir");
     const content = [
-      JSON.stringify({ type: "user", permissionMode: "bypassPermissions" }),
-      JSON.stringify({ model: "opus" }),
+      JSON.stringify({ type: "permission-mode", permissionMode: "bypassPermissions", sessionId: UUID_A }),
       '{"truncated',
     ].join("\n");
-    expect(parseLaunchHints(content)).toEqual(["--dangerously-skip-permissions", "--model", "opus"]);
+    expect(parseLaunchHints(content)).toEqual(["--dangerously-skip-permissions"]);
   });
 
   it("returns nothing for plain sessions", async () => {

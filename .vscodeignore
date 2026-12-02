@@ -20,3 +20,4 @@ out/**/*.map
 art/demo.gif
 art/*.svg
 art/ui-overview*.png
+scripts/
