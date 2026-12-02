@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+// Fake Claude CLI for tests. Never talks to the network or ~/.claude.
+// Env:
+//   FAKE_CLAUDE_LOG     append one JSON line per invocation {argv, cwd, uid, pid, answer?}
+//   FAKE_CLAUDE_DIALOG  "1" → print the resume dialog for --resume and wait for one stdin line
+//   FAKE_CLAUDE_STAY_MS keep running this long (process inspection tests); default 0
+//   FAKE_CLAUDE_VERSION version string for --version
+"use strict";
+const fs = require("fs");
+const argv = process.argv.slice(2);
+
+if (argv[0] === "--version") {
+  console.log(`${process.env.FAKE_CLAUDE_VERSION || "9.9.9"} (Claude Code)`);
+  process.exit(0);
+}
+if (argv[0] === "--help") {
+  console.log([
+    "Usage: claude [options]",
+    "  -c, --continue          Continue the most recent conversation",
+    "  -r, --resume [value]    Resume a conversation by session ID",
+    "  --session-id <uuid>     Use a specific session ID",
+    "  --model <model>         Model for the current session",
+  ].join("\n"));
+  process.exit(0);
+}
+
+const record = { argv, cwd: process.cwd(), uid: process.getuid ? process.getuid() : null, pid: process.pid };
+const log = (extra) => {
+  if (process.env.FAKE_CLAUDE_LOG) {
+    fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ ...record, ...extra }) + "\n");
+  }
+};
+
+const stay = () => {
+  const ms = Number(process.env.FAKE_CLAUDE_STAY_MS || 0);
+  if (ms > 0) setTimeout(() => process.exit(0), ms);
+};
+
+if (process.env.FAKE_CLAUDE_DIALOG === "1" && argv.includes("--resume")) {
+  process.stdout.write("This session is large.\n❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is\n");
+  let buf = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (d) => {
+    buf += d;
+    if (buf.includes("\n") || buf.includes("\r")) {
+      log({ answer: buf.trim() });
+      process.stdout.write(`answered ${buf.trim()}\n`);
+      process.exit(0);
+    }
+  });
+} else {
+  log({});
+  stay();
+}

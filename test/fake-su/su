@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fake `su - <user> -c <script>` for tests: records the target user, runs the script as the CURRENT user.
+[ "$1" = "-" ] && shift
+user="$1"; shift
+[ "$1" = "-c" ] || { echo "fake su: expected -c" >&2; exit 2; }
+[ -n "$FAKE_SU_LOG" ] && printf '%s\n' "$user" >> "$FAKE_SU_LOG"
+exec sh -c "$2"

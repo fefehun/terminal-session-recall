@@ -11,7 +11,7 @@ import * as path from "node:path";
 const args = process.argv.slice(2);
 const flagsOnly = args.includes("--flags-only");
 const claude = args.find((a) => !a.startsWith("--")) ?? "claude";
-const claudeDir = path.join(os.homedir(), ".claude");
+const claudeDir = process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude");
 let failed = 0;
 const ok = (m) => console.log(`  ✓ ${m}`);
 const bad = (m) => { failed++; console.log(`  ✗ ${m}`); };
