@@ -21,10 +21,15 @@ export const NAMED: Record<string, string> = {
 };
 export const DISTRACTOR_ID = "66666666-6666-4666-8666-666666666666";
 export const OUTSIDE_ID = "77777777-7777-4777-8777-777777777777";
+/** Second subscription: history only in .claude-alter (projects shared by symlink) */
+export const ALTER_ID = "88888888-8888-4888-8888-888888888888";
+/** Session file in the workspace folder that no history.jsonl mentions */
+export const NOHIST_ID = "99999999-9999-4999-8999-999999999999";
 
 const slug = (p: string): string => p.replace(/[^a-zA-Z0-9]/g, "-");
 
-function seedSession(claudeDir: string, cwd: string, id: string, name?: string, mtimeMs?: number): void {
+function seedSession(claudeDir: string, cwd: string, id: string, name?: string, mtimeMs?: number,
+  history: { dir?: string; display?: string } | false = {}): void {
   const d = path.join(claudeDir, "projects", slug(cwd));
   fs.mkdirSync(d, { recursive: true });
   const file = path.join(d, `${id}.jsonl`);
@@ -32,8 +37,9 @@ function seedSession(claudeDir: string, cwd: string, id: string, name?: string, 
   if (name) lines.push({ type: "custom-title", customTitle: name, sessionId: id } as never, { type: "agent-name", agentName: name, sessionId: id } as never);
   fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
   if (mtimeMs) fs.utimesSync(file, new Date(mtimeMs), new Date(mtimeMs));
-  fs.appendFileSync(path.join(claudeDir, "history.jsonl"),
-    JSON.stringify({ display: `seed ${id.slice(0, 8)}`, pastedContents: {}, timestamp: Date.now(), project: cwd, sessionId: id }) + "\n");
+  if (history === false) return;
+  fs.appendFileSync(path.join(history.dir ?? claudeDir, "history.jsonl"),
+    JSON.stringify({ display: history.display ?? `seed ${id.slice(0, 8)}`, pastedContents: {}, timestamp: Date.now(), project: cwd, sessionId: id }) + "\n");
 }
 
 async function main(): Promise<void> {
@@ -58,6 +64,16 @@ async function main(): Promise<void> {
   for (const [name, id] of Object.entries(NAMED)) seedSession(claudeDir, reactDir, id, name, (t += 60_000));
   seedSession(claudeDir, reactDir, DISTRACTOR_ID, undefined, Date.now()); // newest file of the folder
   seedSession(claudeDir, outsideDir, OUTSIDE_ID, "outside-agent");
+  // Two subscriptions like on the user's machine: .claude-alter shares `projects` via symlink, own history
+  const alterDir = path.join(home, ".claude-alter");
+  fs.mkdirSync(alterDir, { recursive: true });
+  fs.symlinkSync(path.join(claudeDir, "projects"), path.join(alterDir, "projects"));
+  seedSession(claudeDir, workspace, ALTER_ID, undefined, undefined, { dir: alterDir, display: "alter history prompt" });
+  seedSession(claudeDir, workspace, NOHIST_ID, "orphan-session", undefined, false);
+  // Central (user) settings: read both config dirs
+  fs.mkdirSync(path.join(userData, "User"), { recursive: true });
+  fs.writeFileSync(path.join(userData, "User", "settings.json"),
+    JSON.stringify({ "claudeResurrect.claudeConfigDirs": [claudeDir, alterDir] }, null, 2));
 
   const writeSettings = (log: string): void => {
     const termEnv = {
@@ -129,6 +145,8 @@ async function main(): Promise<void> {
           TSR_NAMED: JSON.stringify(NAMED),
           TSR_DISTRACTOR_ID: DISTRACTOR_ID,
           TSR_OUTSIDE_ID: OUTSIDE_ID,
+          TSR_ALTER_ID: ALTER_ID,
+          TSR_NOHIST_ID: NOHIST_ID,
         },
       });
       const gs = path.join(userData, "User/globalStorage");

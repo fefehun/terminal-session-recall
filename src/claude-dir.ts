@@ -12,6 +12,70 @@ export function getClaudeDir(): string {
   return override ? path.resolve(override) : path.join(os.homedir(), ".claude");
 }
 
+// --- Several config dirs (setting claudeResurrect.claudeConfigDirs) --------------------------------
+// e.g. two subscriptions: /config/.claude and /config/.claude-alter sharing `projects` via symlink but each
+// with its own history.jsonl. Read-only. Empty → [getClaudeDir()] (previous behaviour).
+
+let configuredDirs: string[] = [];
+
+function expandDir(d: string): string {
+  return path.resolve(d.trim().replace(/^~(?=$|[/\\])/, os.homedir()));
+}
+
+/** Set by the extension from the setting; [] = default single dir */
+export function setClaudeConfigDirs(dirs: readonly string[]): void {
+  const out: string[] = [];
+  for (const d of dirs) {
+    if (typeof d !== "string" || !d.trim()) continue;
+    const e = expandDir(d);
+    if (!out.includes(e)) out.push(e);
+  }
+  configuredDirs = out;
+}
+
+/** Config dirs to read from (configured list, else $CLAUDE_CONFIG_DIR / ~/.claude) */
+export function getClaudeDirs(): string[] {
+  return configuredDirs.length > 0 ? [...configuredDirs] : [getClaudeDir()];
+}
+
+function realpathOrUndefined(p: string): string | undefined {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `projects` roots of all config dirs, each physical directory once (realpath).
+ * A symlinked `projects` is accepted only when the dirs were configured explicitly AND it points into one of
+ * them (e.g. .claude-alter/projects → .claude/projects); otherwise symlinks stay rejected as before.
+ */
+function projectsRoots(): string[] {
+  const explicit = configuredDirs.length > 0;
+  const configuredReals = explicit ? configuredDirs.map(realpathOrUndefined).filter((x): x is string => !!x) : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const dir of getClaudeDirs()) {
+    const p = path.join(dir, "projects");
+    let isLink: boolean;
+    try {
+      isLink = fs.lstatSync(p).isSymbolicLink();
+    } catch {
+      continue;
+    }
+    if (isLink && !explicit) continue;
+    // A real directory does not need its realpath (only used to count shared dirs once)
+    const real = isLink ? realpathOrUndefined(p) : realpathOrUndefined(p) ?? p;
+    if (!real) continue;
+    if (isLink && !configuredReals.some((r) => isSameOrSubPath(real, r))) continue;
+    if (seen.has(real)) continue;
+    seen.add(real);
+    out.push(p);
+  }
+  return out;
+}
+
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -82,19 +146,20 @@ export function discoverSessions(
     }
   }
 
+  // Session files of the workspace folder that no history.jsonl mentions (e.g. history of another,
+  // unconfigured config dir) — so every session of the folder is visible
+  for (const f of listProjectSessions(workspacePath)) {
+    if (sessionMap.has(f.sessionId)) continue;
+    sessionMap.set(f.sessionId, { firstPrompt: "", lastSeen: f.mtimeMs, projectPath: workspacePath });
+  }
+
   const sessions: DiscoveredSession[] = [];
-  const projectDirCache = new Map<string, string | undefined>();
-  const projectDirFor = (p: string): string | undefined => {
-    const key = normalizePath(p);
-    if (!projectDirCache.has(key)) projectDirCache.set(key, findProjectDir(p));
-    return projectDirCache.get(key);
-  };
   for (const [sessionId, data] of sessionMap) {
-    const projectDir = projectDirFor(data.projectPath);
-    const fileSize = projectDir ? getSessionFileSize(projectDir, sessionId) : 0;
+    const fileSize = lookupSessionFileSize(data.projectPath, sessionId);
     const displayInfo = readSessionDisplayInfo(data.projectPath, sessionId);
     const title = displayInfo.customTitle ?? displayInfo.agentName ?? displayInfo.aiTitle;
-    sessions.push({ sessionId, ...data, customTitle: title, fileSize });
+    const firstPrompt = data.firstPrompt || displayInfo.firstPrompt || "";
+    sessions.push({ sessionId, ...data, firstPrompt, customTitle: title, fileSize });
   }
 
   return sessions.sort((a, b) => b.lastSeen - a.lastSeen);
@@ -104,8 +169,8 @@ export function discoverSessions(
  * Get session .jsonl file size in bytes.
  * Returns 0 if file not found or if the path is a symbolic link.
  */
-function getSessionFileSize(projectDir: string, sessionId: string): number {
-  const filePath = path.join(projectDir, `${sessionId}.jsonl`);
+function getSessionFileSize(filePath: string | undefined): number {
+  if (!filePath) return 0;
   try {
     const stat = fs.lstatSync(filePath);
     if (stat.isSymbolicLink()) return 0;
@@ -132,22 +197,42 @@ function existsAndNotSymlink(p: string): boolean {
  * Directories that are symbolic links are ignored.
  */
 export function findProjectDir(workspacePath: string): string | undefined {
-  const projectsDir = path.join(getClaudeDir(), "projects");
-  if (!existsAndNotSymlink(projectsDir)) return undefined;
+  return findProjectDirs(workspacePath)[0];
+}
+
+/** The project directory for a workspace path in EVERY config dir (see projectsRoots) */
+export function findProjectDirs(workspacePath: string): string[] {
   const slug = workspacePath.replace(/[^a-zA-Z0-9]/g, "-");
-  const candidate = path.join(projectsDir, slug);
-  if (existsAndNotSymlink(candidate)) return candidate;
-  // Case mismatch fallback: scan dirs
-  try {
-    const normalizedSlug = slug.toLowerCase();
-    for (const dir of fs.readdirSync(projectsDir)) {
-      const dirPath = path.join(projectsDir, dir);
-      if (dir.toLowerCase() === normalizedSlug && existsAndNotSymlink(dirPath)) {
-        return dirPath;
-      }
+  const out: string[] = [];
+  for (const projectsDir of projectsRoots()) {
+    const candidate = path.join(projectsDir, slug);
+    if (existsAndNotSymlink(candidate)) {
+      out.push(candidate);
+      continue;
     }
-  } catch {
-    // ignore
+    // Case mismatch fallback: scan dirs
+    try {
+      const normalizedSlug = slug.toLowerCase();
+      for (const dir of fs.readdirSync(projectsDir)) {
+        const dirPath = path.join(projectsDir, dir);
+        if (dir.toLowerCase() === normalizedSlug && existsAndNotSymlink(dirPath)) {
+          out.push(dirPath);
+          break;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return out;
+}
+
+/** Path of a session's .jsonl in any config dir (first real, non-symlink file), or undefined */
+function sessionFilePath(workspacePath: string, sessionId: string): string | undefined {
+  if (!isValidSessionId(sessionId)) return undefined;
+  for (const dir of findProjectDirs(workspacePath)) {
+    const f = path.join(dir, `${sessionId}.jsonl`);
+    if (existsAndNotSymlink(f)) return f;
   }
   return undefined;
 }
@@ -159,9 +244,7 @@ export function lookupSessionFileSize(
   workspacePath: string,
   sessionId: string,
 ): number {
-  const projectDir = findProjectDir(workspacePath);
-  if (!projectDir) return 0;
-  return getSessionFileSize(projectDir, sessionId);
+  return getSessionFileSize(sessionFilePath(workspacePath, sessionId));
 }
 
 /**
@@ -175,10 +258,8 @@ export function readSessionDisplayInfo(
   sessionId: string,
 ): SessionDisplayInfo {
   const empty: SessionDisplayInfo = { customTitle: undefined, firstPrompt: undefined };
-  if (!isValidSessionId(sessionId)) return empty;
-  const projectDir = findProjectDir(workspacePath);
-  if (!projectDir) return empty;
-  return readSessionFileInfo(path.join(projectDir, `${sessionId}.jsonl`)) ?? empty;
+  const file = sessionFilePath(workspacePath, sessionId);
+  return (file && readSessionFileInfo(file)) || empty;
 }
 
 // --- Chunked reading of (possibly huge, 1 GB+) session files ---------------------------------
@@ -279,25 +360,29 @@ export interface ProjectSessionFile {
 
 /** Session files of a project directory, newest first (no content read). */
 export function listProjectSessions(projectPath: string): ProjectSessionFile[] {
-  const projectDir = findProjectDir(projectPath);
-  if (!projectDir) return [];
-  const out: ProjectSessionFile[] = [];
-  try {
-    for (const entry of fs.readdirSync(projectDir)) {
+  const byId = new Map<string, ProjectSessionFile>();
+  for (const projectDir of findProjectDirs(projectPath)) {
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(projectDir);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
       if (!entry.endsWith(".jsonl")) continue;
       const sessionId = entry.slice(0, -".jsonl".length);
       if (!isValidSessionId(sessionId)) continue;
       try {
         const st = fs.lstatSync(path.join(projectDir, entry));
-        if (!st.isSymbolicLink()) out.push({ sessionId, mtimeMs: st.mtimeMs, size: st.size });
+        if (st.isSymbolicLink()) continue;
+        const prev = byId.get(sessionId);
+        if (!prev || st.mtimeMs > prev.mtimeMs) byId.set(sessionId, { sessionId, mtimeMs: st.mtimeMs, size: st.size });
       } catch {
         // skip
       }
     }
-  } catch {
-    return [];
   }
-  return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return [...byId.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
 /**
@@ -305,11 +390,11 @@ export function listProjectSessions(projectPath: string): ProjectSessionFile[] {
  * This is how `claude --resume <name>` / `--name <name>` map to a session. Newest first.
  */
 export function findSessionsByName(projectPath: string, name: string): string[] {
-  const projectDir = findProjectDir(projectPath);
-  if (!projectDir || !name) return [];
+  if (!name) return [];
   return listProjectSessions(projectPath)
     .filter((f) => {
-      const info = readSessionFileInfo(path.join(projectDir, `${f.sessionId}.jsonl`));
+      const file = sessionFilePath(projectPath, f.sessionId);
+      const info = file ? readSessionFileInfo(file) : undefined;
       return info !== undefined && (info.customTitle === name || info.agentName === name);
     })
     .map((f) => f.sessionId);
@@ -381,25 +466,23 @@ export function readFirstPrompt(
  * Returns entries in file order (oldest first).
  */
 export function readHistoryEntries(): readonly HistoryEntry[] {
-  const historyPath = path.join(getClaudeDir(), "history.jsonl");
-  if (!fs.existsSync(historyPath)) {
-    return [];
-  }
-
-  const content = fs.readFileSync(historyPath, "utf-8");
-  const lines = content.trim().split("\n");
+  const dirs = getClaudeDirs();
   const entries: HistoryEntry[] = [];
-
-  for (const line of lines) {
-    if (!line) continue;
-    try {
-      entries.push(JSON.parse(line) as HistoryEntry);
-    } catch {
-      // skip malformed lines
+  for (const dir of dirs) {
+    const historyPath = path.join(dir, "history.jsonl");
+    if (!fs.existsSync(historyPath)) continue;
+    const content = fs.readFileSync(historyPath, "utf-8");
+    for (const line of content.trim().split("\n")) {
+      if (!line) continue;
+      try {
+        entries.push(JSON.parse(line) as HistoryEntry);
+      } catch {
+        // skip malformed lines
+      }
     }
   }
-
-  return entries;
+  // Several files → merge chronologically (stable), so "first prompt" / "last seen" stay meaningful
+  return dirs.length > 1 ? entries.sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0)) : entries;
 }
 
 /**
@@ -408,35 +491,15 @@ export function readHistoryEntries(): readonly HistoryEntry[] {
  * session. Use findSessionsByName() / adopt-plan.ts instead.
  */
 export function findMostRecentSessionId(projectPath: string): string | undefined {
-  const projectDir = findProjectDir(projectPath);
-  if (!projectDir) return undefined;
-  let best: { id: string; mtime: number } | undefined;
-  try {
-    for (const entry of fs.readdirSync(projectDir)) {
-      if (!entry.endsWith(".jsonl")) continue;
-      const id = entry.slice(0, -".jsonl".length);
-      if (!isValidSessionId(id)) continue;
-      try {
-        const stat = fs.lstatSync(path.join(projectDir, entry));
-        if (stat.isSymbolicLink()) continue;
-        if (!best || stat.mtimeMs > best.mtime) best = { id, mtime: stat.mtimeMs };
-      } catch {
-        // skip unreadable entry
-      }
-    }
-  } catch {
-    return undefined;
-  }
-  return best?.id;
+  return listProjectSessions(projectPath)[0]?.sessionId;
 }
 
 /** Last modification time (Unix ms) of a session file, 0 if unknown. */
 export function lookupSessionMtime(projectPath: string, sessionId: string): number {
-  if (!isValidSessionId(sessionId)) return 0;
-  const projectDir = findProjectDir(projectPath);
-  if (!projectDir) return 0;
+  const file = sessionFilePath(projectPath, sessionId);
+  if (!file) return 0;
   try {
-    const stat = fs.lstatSync(path.join(projectDir, `${sessionId}.jsonl`));
+    const stat = fs.lstatSync(file);
     return stat.isSymbolicLink() ? 0 : stat.mtimeMs;
   } catch {
     return 0;
@@ -449,10 +512,8 @@ export function lookupSessionMtime(projectPath: string, sessionId: string): numb
  * Reads at most the first 8 KB.
  */
 export function readSessionLaunchHints(projectPath: string, sessionId: string): string[] {
-  if (!isValidSessionId(sessionId)) return [];
-  const projectDir = findProjectDir(projectPath);
-  if (!projectDir) return [];
-  const filePath = path.join(projectDir, `${sessionId}.jsonl`);
+  const filePath = sessionFilePath(projectPath, sessionId);
+  if (!filePath) return [];
   try {
     if (fs.lstatSync(filePath).isSymbolicLink()) return [];
     const fd = fs.openSync(filePath, fs.constants.O_RDONLY);
@@ -489,10 +550,15 @@ export function parseLaunchHints(content: string): string[] {
 
 /** Cheap change stamp of history.jsonl ("mtime:size", "" if missing) — for caching discoverSessions() */
 export function historyStamp(): string {
-  try {
-    const st = fs.statSync(path.join(getClaudeDir(), "history.jsonl"));
-    return `${st.mtimeMs}:${st.size}`;
-  } catch {
-    return "";
-  }
+  return getClaudeDirs()
+    .map((dir) => {
+      try {
+        const st = fs.statSync(path.join(dir, "history.jsonl"));
+        return `${st.mtimeMs}:${st.size}`;
+      } catch {
+        return "";
+      }
+    })
+    .join("|")
+    .replace(/^\|*$/, "");
 }

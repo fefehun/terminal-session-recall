@@ -52,3 +52,29 @@ describe.runIf(process.platform !== "win32")("check:cli", () => {
     expect(r.status).toBe(1);
   });
 });
+
+describe.runIf(process.platform !== "win32")("check:cli with several --config-dir", () => {
+  it("checks every given config dir (shared projects via symlink)", () => {
+    h = makeClaudeHome();
+    const alter = path.join(path.dirname(h.dir), ".claude-alter");
+    fs.mkdirSync(alter);
+    fs.symlinkSync(path.join(h.dir, "projects"), path.join(alter, "projects"));
+    h.addHistory([{ display: "x", project: "/home/u/app", sessionId: ID, timestamp: 1 }]);
+    fs.copyFileSync(path.join(h.dir, "history.jsonl"), path.join(alter, "history.jsonl"));
+    h.addSession("/home/u/app", ID, [userEntry("hello"), { type: "custom-title", customTitle: "t" }]);
+    const r = run(["--config-dir", h.dir, "--config-dir", alter, FAKE_CLAUDE], fakeEnv());
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(`[${h.dir}] history.jsonl`);
+    expect(r.stdout).toContain(`[${alter}] history.jsonl`);
+  });
+
+  it("fails if one of the dirs is broken", () => {
+    h = makeClaudeHome();
+    const broken = path.join(path.dirname(h.dir), ".claude-broken");
+    fs.mkdirSync(broken);
+    h.addHistory([{ display: "x", project: "/home/u/app", sessionId: ID, timestamp: 1 }]);
+    h.addSession("/home/u/app", ID, [userEntry("hello")]);
+    const r = run(["--config-dir", h.dir, "--config-dir", broken, FAKE_CLAUDE], fakeEnv());
+    expect(r.status).toBe(1);
+  });
+});

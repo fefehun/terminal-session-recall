@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.0 (fefehun)
+
+- Add: **several Claude config dirs** — `claudeResurrect.claudeConfigDirs` (user/remote settings only), e.g. one
+  per subscription: `["/config/.claude", "/config/.claude-alter"]`. All `history.jsonl` files are merged
+  (a session appears once, with its latest activity); session files are looked up in every `projects` folder;
+  a `projects` symlink between the configured dirs is accepted and counted once. Read-only — it does not change
+  which subscription new sessions are launched with (separate, open question)
+- Add: session files of the workspace folder that no `history.jsonl` mentions are listed under Resumable too
+- `check:cli` accepts several `--config-dir`; `tsr-diagnose.sh` shows the configured dirs and `projects` symlinks
+
 ## 2.2.0 (fefehun)
 
 - Add: **Save as Preset** on Live items (inline button / context menu, only when the session has no preset yet):

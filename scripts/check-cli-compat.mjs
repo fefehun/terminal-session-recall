@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Read-only smoke check of the installed Claude CLI against what this extension relies on.
 // Prints structure only (keys, counts) — never prompt or conversation content.
-// Usage: npm run check:cli [-- [--flags-only] [<claudePath>]]
-//   --flags-only  only check the CLI binary (for CI, where ~/.claude has no data)
+// Usage: npm run check:cli [-- [--flags-only] [--config-dir <dir>]... [<claudePath>]]
+//   --flags-only        only check the CLI binary (for CI, where ~/.claude has no data)
+//   --config-dir <dir>  config dir(s) to check (repeatable, e.g. one per subscription);
+//                       default: $CLAUDE_CONFIG_DIR or ~/.claude
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -10,8 +12,16 @@ import * as path from "node:path";
 
 const args = process.argv.slice(2);
 const flagsOnly = args.includes("--flags-only");
-const claude = args.find((a) => !a.startsWith("--")) ?? "claude";
-const claudeDir = process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude");
+const configDirs = [];
+const rest = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--config-dir" && args[i + 1]) configDirs.push(args[++i].replace(/^~(?=$|\/)/, os.homedir()));
+  else rest.push(args[i]);
+}
+const claude = rest.find((a) => !a.startsWith("--")) ?? "claude";
+const claudeDirs = configDirs.length > 0
+  ? configDirs
+  : [process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude")];
 let failed = 0;
 const ok = (m) => console.log(`  ✓ ${m}`);
 const bad = (m) => { failed++; console.log(`  ✗ ${m}`); };
@@ -34,52 +44,54 @@ if (flagsOnly) {
   process.exit(failed ? 1 : 0);
 }
 
-console.log("~/.claude/history.jsonl");
-const histPath = path.join(claudeDir, "history.jsonl");
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-let lastEntry;
-if (!fs.existsSync(histPath)) {
-  bad("missing");
-} else {
-  const lines = fs.readFileSync(histPath, "utf-8").trim().split("\n").slice(-200);
-  let good = 0;
-  for (const l of lines) {
-    try {
-      const e = JSON.parse(l);
-      if (typeof e.display === "string" && typeof e.timestamp === "number" &&
-          typeof e.project === "string" && uuid.test(e.sessionId ?? "")) { good++; lastEntry = e; }
-    } catch { /* ignore */ }
-  }
-  good > 0 ? ok(`${good}/${lines.length} recent entries have display/timestamp/project/sessionId`)
-           : bad("no entry has the expected fields");
-}
-
-console.log("~/.claude/projects/<slug>/<sessionId>.jsonl");
-if (lastEntry) {
-  const slug = lastEntry.project.replace(/[^a-zA-Z0-9]/g, "-");
-  const dir = path.join(claudeDir, "projects", slug);
-  if (!fs.existsSync(dir)) {
-    bad(`slug dir for latest project not found (slug scheme changed?)`);
+for (const claudeDir of claudeDirs) {
+  console.log(`\n[${claudeDir}] history.jsonl`);
+  const histPath = path.join(claudeDir, "history.jsonl");
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  let lastEntry;
+  if (!fs.existsSync(histPath)) {
+    bad("missing");
   } else {
-    ok("slug scheme matches");
-    const file = path.join(dir, `${lastEntry.sessionId}.jsonl`);
-    if (!fs.existsSync(file)) {
-      warn("latest session file not found (session may have had no conversation)");
+    const lines = fs.readFileSync(histPath, "utf-8").trim().split("\n").slice(-200);
+    let good = 0;
+    for (const l of lines) {
+      try {
+        const e = JSON.parse(l);
+        if (typeof e.display === "string" && typeof e.timestamp === "number" &&
+            typeof e.project === "string" && uuid.test(e.sessionId ?? "")) { good++; lastEntry = e; }
+      } catch { /* ignore */ }
+    }
+    good > 0 ? ok(`${good}/${lines.length} recent entries have display/timestamp/project/sessionId`)
+             : bad("no entry has the expected fields");
+  }
+
+  console.log(`[${claudeDir}] projects/<slug>/<sessionId>.jsonl`);
+  if (lastEntry) {
+    const slug = lastEntry.project.replace(/[^a-zA-Z0-9]/g, "-");
+    const dir = path.join(claudeDir, "projects", slug);
+    if (!fs.existsSync(dir)) {
+      bad(`slug dir for latest project not found (slug scheme changed?)`);
     } else {
-      const types = new Set();
-      let userWithContent = false, permissionMode = false;
-      for (const l of fs.readFileSync(file, "utf-8").split("\n")) {
-        try {
-          const e = JSON.parse(l);
-          types.add(e.type);
-          if (e.type === "user" && e.message?.content !== undefined) userWithContent = true;
-          if ("permissionMode" in e) permissionMode = true;
-        } catch { /* ignore */ }
+      ok("slug scheme matches");
+      const file = path.join(dir, `${lastEntry.sessionId}.jsonl`);
+      if (!fs.existsSync(file)) {
+        warn("latest session file not found (session may have had no conversation)");
+      } else {
+        const types = new Set();
+        let userWithContent = false, permissionMode = false;
+        for (const l of fs.readFileSync(file, "utf-8").split("\n")) {
+          try {
+            const e = JSON.parse(l);
+            types.add(e.type);
+            if (e.type === "user" && e.message?.content !== undefined) userWithContent = true;
+            if ("permissionMode" in e) permissionMode = true;
+          } catch { /* ignore */ }
+        }
+        userWithContent ? ok("user entries carry message.content (first prompt)") : bad("no user entry with message.content");
+        permissionMode ? ok("permissionMode field present (adopt hints)") : warn("no permissionMode field seen");
+        types.has("custom-title") ? ok("custom-title entries present") : warn("no custom-title entry in this session (fine if never renamed)");
+        console.log(`    entry types: ${[...types].filter(Boolean).sort().join(", ")}`);
       }
-      userWithContent ? ok("user entries carry message.content (first prompt)") : bad("no user entry with message.content");
-      permissionMode ? ok("permissionMode field present (adopt hints)") : warn("no permissionMode field seen");
-      types.has("custom-title") ? ok("custom-title entries present") : warn("no custom-title entry in this session (fine if never renamed)");
-      console.log(`    entry types: ${[...types].filter(Boolean).sort().join(", ")}`);
     }
   }
 }

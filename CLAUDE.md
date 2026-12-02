@@ -67,6 +67,8 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
 ## Kemény szabályok
 
 1. **`~/.claude/` csak a `claude-dir.ts`-ből**, és csak olvasva. Más modul nem nyúlhat hozzá fs-sel.
+   Több konfigurációs mappa lehet (`claudeResurrect.claudeConfigDirs` → `setClaudeConfigDirs` / `getClaudeDirs`):
+   új olvasó függvény mindig az összes mappán dolgozzon (`findProjectDirs`, `sessionFilePath`).
 2. **Shell-parancs csak a `command-builder.ts`-en át.** Minden felhasználói/beállításból jövő érték
    `shellEscape()`-elve kerül a parancsba; sablon-helyettesítés egy menetben (`wrapCommand`).
 3. **Workspace Trust:** parancsot befolyásoló új beállítást fel kell venni a `package.json`

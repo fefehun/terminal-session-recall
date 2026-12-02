@@ -28,6 +28,12 @@ A CLI auto-update-et érdemes kikapcsolni, és tudatosan frissíteni (pl. `claud
 | 8 | Resume párbeszéd szövege: `Resume from summary` (CLI ≥ 2.1.90) | `extension.ts` `RESUME_DIALOG_PATTERN` | Nagy munkamenet resume-nál a dialógus kézi választást vár |
 | 9 | A CLI folyamat neve `claude` (natív) vagy `node …/@anthropic-ai/claude-code/…` | `process-inspector.ts` `isClaudeArgv` | Adopt procfs-detektálás nem talál semmit (van fallback) |
 
+## Több konfigurációs mappa (2.3.0)
+
+`claudeResurrect.claudeConfigDirs`: több Claude konfigurációs mappa (pl. előfizetésenként). Függőség: minden
+mappában `history.jsonl` és `projects/<slug>/<id>.jsonl` a fenti formátumban; közös `projects` symlinkkel
+megengedett. Ellenőrzés: `npm run check:cli -- --config-dir <A> --config-dir <B>`.
+
 ## Ismert korlátok / megfigyelések (2.1.334)
 
 - A modell **nincs** felső szinten rögzítve a session fájlban (csak `requestedModel` az assistant

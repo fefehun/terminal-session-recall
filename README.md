@@ -56,6 +56,7 @@ Tested CLI versions: see [docs/cli-compatibility.md](docs/cli-compatibility.md).
 | `claudeResurrect.maxAutoRestore` | `10` | Max sessions restored on startup |
 | `claudeResurrect.maxQuickPickSessions` | `20` | Max resumable/completed entries in the menu |
 | `claudeResurrect.claudePath` | `"claude"` | Claude CLI executable |
+| `claudeResurrect.claudeConfigDirs` | `[]` | Claude config dirs to read sessions from (e.g. one per subscription); user settings only. Empty = `$CLAUDE_CONFIG_DIR` / `~/.claude` |
 | `claudeResurrect.claudeArgs` | `[]` | Extra CLI args for every session, one per item (e.g. `["--model", "opus"]`) |
 | `claudeResurrect.userName` | `""` | Run sessions as this system user (via `shellWrapper`) |
 | `claudeResurrect.shellWrapper` | `su - {user} -c {script}` | Wrapper template; placeholders `{user}`, `{cwd}`, `{cmd}`, `{script}` |
@@ -87,6 +88,7 @@ a cloned repository cannot make the extension run arbitrary commands.
 npm run typecheck && npm run test && npm run compile   # quality gate (unit + real-fs + real-process tests)
 npm run test:integration                               # real VS Code in Docker, fake claude, restart scenario
 npm run check:cli                                      # read-only check of your installed Claude CLI
+                                                       #   (several dirs: -- --config-dir A --config-dir B)
 ```
 
 Tests never touch your real `~/.claude`, your running VS Code or a real `claude` (temp HOME, fake binaries).
@@ -103,7 +105,7 @@ Tests never touch your real `~/.claude`, your running VS Code or a real `claude`
 
 ## Data Access
 
-Read-only access to `~/.claude/`, isolated in `src/claude-dir.ts`:
+Read-only access to `~/.claude/` (or every dir in `claudeResurrect.claudeConfigDirs`), isolated in `src/claude-dir.ts`:
 
 - **`history.jsonl`** — session ID, project path, first prompt, timestamp
 - **`projects/<slug>/` listing** — to locate session files

@@ -35,6 +35,8 @@ const OUTSIDE_DIR = env("TSR_OUTSIDE_DIR");
 const NAMED = JSON.parse(env("TSR_NAMED")) as Record<string, string>;
 const DISTRACTOR_ID = env("TSR_DISTRACTOR_ID");
 const OUTSIDE_ID = env("TSR_OUTSIDE_ID");
+const ALTER_ID = env("TSR_ALTER_ID");
+const NOHIST_ID = env("TSR_NOHIST_ID");
 
 const readLog = (): FakeRecord[] =>
   fs.existsSync(LOG)
@@ -215,6 +217,15 @@ if (PHASE === "1") {
     assert.deepEqual(await liveLabels(), ORDER_SET);
     assert.equal(api.getLiveOrder().manual, true);
     assert.equal(lastTree.find((g) => g.id === "live")?.description, "custom order");
+  });
+
+  test("two config dirs (claudeConfigDirs): the 2nd subscription's history and orphan session files appear in Resumable", async () => {
+    const alter = await waitForTreeItem("alter session in Resumable", "resumable", (i) => i.discovered?.sessionId === ALTER_ID);
+    assert.equal(alter.label, "alter history prompt", "label comes from .claude-alter/history.jsonl");
+    const orphan = await waitForTreeItem("orphan in Resumable", "resumable", (i) => i.discovered?.sessionId === NOHIST_ID);
+    assert.equal(orphan.label, "orphan-session", "no history anywhere → name from the session file");
+    const cfgDirs = vscode.workspace.getConfiguration("claudeResurrect").inspect<string[]>("claudeConfigDirs");
+    assert.equal(cfgDirs?.globalValue?.length, 2, "set in the central (user) settings");
   });
 
   test("Save as Preset: a launched Live session gets a preset; saving again does not duplicate", async () => {

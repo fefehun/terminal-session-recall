@@ -2,7 +2,7 @@
   "name": "terminal-session-recall",
   "displayName": "Terminal Session Recall (fefehun)",
   "description": "Automatically resume Claude Code CLI sessions after VSCode restart",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "publisher": "fefehun",
   "license": "MIT",
   "icon": "art/icon.png",
@@ -212,6 +212,15 @@
           "default": 20,
           "minimum": 1,
           "description": "Maximum number of resumable/completed sessions shown in the menu."
+        },
+        "claudeResurrect.claudeConfigDirs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "Claude config directories to READ sessions from, e.g. one per subscription: `[\"/config/.claude\", \"/config/.claude-alter\"]` (`~` allowed). All `history.jsonl` files are merged; session files are looked up in every `projects` folder (a `projects` symlink between these dirs is counted once). Empty = `$CLAUDE_CONFIG_DIR` or `~/.claude`. Only settable in user/remote settings. Does not affect which subscription new sessions are launched with."
         }
       }
     },

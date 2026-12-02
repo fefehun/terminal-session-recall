@@ -9,6 +9,7 @@ import {
   findSessionsByName,
   historyStamp,
   listProjectSessions,
+  setClaudeConfigDirs,
   isValidSessionId,
   lookupSessionFileSize,
   lookupSessionMtime,
@@ -47,6 +48,13 @@ export interface TerminalSessionRecallApi {
 export function activate(context: vscode.ExtensionContext): TerminalSessionRecallApi {
   log = vscode.window.createOutputChannel("TS Recall", { log: true });
   context.subscriptions.push(log);
+  const applyConfigDirs = (): void => {
+    const v = cfg().get<unknown>("claudeConfigDirs", []);
+    const dirs = Array.isArray(v) ? v.filter((d): d is string => typeof d === "string") : [];
+    setClaudeConfigDirs(dirs);
+    log.info(`claude config dirs: ${dirs.length > 0 ? dirs.join(", ") : "(default) " + (process.env.CLAUDE_CONFIG_DIR ?? "~/.claude")}`);
+  };
+  applyConfigDirs();
   const store = SessionStore.fromState(testStateOverride() ?? context.globalState);
   const terminalSessionMap = new Map<vscode.Terminal, TrackedTerminal>();
   let projectPath = getProjectPath();
@@ -150,6 +158,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       treeView.badge = live > 0 ? { value: live, tooltip: `${live} live Claude session(s)` } : undefined;
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("claudeResurrect.claudeConfigDirs")) applyConfigDirs();
       if (e.affectsConfiguration("claudeResurrect")) tree.refresh();
     }),
     vscode.window.onDidStartTerminalShellExecution(() => tree.refresh()),

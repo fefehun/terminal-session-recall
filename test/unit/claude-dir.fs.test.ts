@@ -1,5 +1,6 @@
 /** claude-dir.ts against a REAL (temporary) filesystem — no fs mocks. */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import * as os from "node:os";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -207,5 +208,110 @@ describe("findSessionsByName / listProjectSessions (claude --resume <name>)", ()
     h.addSession(APP, B, [userEntry("b")], { mtimeMs: 3_000_000 });
     fs.writeFileSync(path.join(h.projectDir(APP), "innonest-auditor.jsonl"), "{}");
     expect(listProjectSessions(APP).map((f) => f.sessionId)).toEqual([B, A]);
+  });
+});
+
+describe("several config dirs (claudeResurrect.claudeConfigDirs) — two subscriptions", () => {
+  let alter: string;
+  beforeEach(() => {
+    alter = path.join(path.dirname(h.dir), ".claude-alter");
+    fs.mkdirSync(alter, { recursive: true });
+  });
+  afterEach(async () => {
+    const { setClaudeConfigDirs } = await import("../../src/claude-dir");
+    setClaudeConfigDirs([]);
+  });
+  const alterHistory = (lines: object[]): void =>
+    fs.writeFileSync(path.join(alter, "history.jsonl"), lines.map((l) => JSON.stringify({ pastedContents: {}, ...l })).join("\n") + "\n");
+
+  it("user's setup: shared projects via symlink, separate history → sessions of BOTH subscriptions are discovered", async () => {
+    const { setClaudeConfigDirs, discoverSessions, lookupSessionFileSize, findProjectDirs } = await import("../../src/claude-dir");
+    fs.symlinkSync(path.join(h.dir, "projects"), path.join(alter, "projects"));
+    h.addHistory([{ display: "sub1", project: APP, sessionId: A, timestamp: 1000 }]);
+    alterHistory([{ display: "sub2", project: APP, sessionId: B, timestamp: 2000 }]);
+    h.addSession(APP, A, [userEntry("a")]);
+    h.addSession(APP, B, [userEntry("b")]);
+
+    // default (only ~/.claude): the second subscription's session has no history entry there, but its
+    // session file is in the shared folder → still visible (no-history fallback, prompt from the file)
+    const before = discoverSessions(APP);
+    expect(before.map((s) => s.sessionId).sort()).toEqual([A, B].sort());
+    expect(before.find((s) => s.sessionId === B)?.firstPrompt).toBe("b");
+
+    // configured: both history files are read → the real history entry ("sub2") is used
+    setClaudeConfigDirs([h.dir, alter]);
+    const sessions = discoverSessions(APP);
+    expect(sessions.map((s) => s.sessionId)).toEqual([B, A]);
+    expect(sessions[0].firstPrompt).toBe("sub2");
+    expect(findProjectDirs(APP)).toHaveLength(1); // shared projects counted once
+    expect(lookupSessionFileSize(APP, B)).toBeGreaterThan(0);
+  });
+
+  it("history entries of the same session in both files are merged (latest activity wins)", async () => {
+    const { setClaudeConfigDirs, discoverSessions } = await import("../../src/claude-dir");
+    fs.symlinkSync(path.join(h.dir, "projects"), path.join(alter, "projects"));
+    h.addHistory([{ display: "started on sub1", project: APP, sessionId: A, timestamp: 1000 }]);
+    alterHistory([{ display: "continued on sub2", project: APP, sessionId: A, timestamp: 5000 }]);
+    h.addSession(APP, A, [userEntry("a")]);
+    setClaudeConfigDirs([h.dir, alter]);
+    const [s] = discoverSessions(APP);
+    expect(s).toMatchObject({ sessionId: A, firstPrompt: "started on sub1", lastSeen: 5000 });
+  });
+
+  it("separate (non-shared) projects dirs: session files found in either", async () => {
+    const { setClaudeConfigDirs, lookupSessionFileSize, readSessionDisplayInfo, findSessionsByName, listProjectSessions } =
+      await import("../../src/claude-dir");
+    const alterProject = path.join(alter, "projects", "-home-u-app");
+    fs.mkdirSync(alterProject, { recursive: true });
+    fs.writeFileSync(path.join(alterProject, `${C}.jsonl`),
+      [userEntry("from sub2"), { type: "custom-title", customTitle: "sub2 agent" }].map((x) => JSON.stringify(x)).join("\n") + "\n");
+    h.addSession(APP, A, [userEntry("from sub1")]);
+    setClaudeConfigDirs([h.dir, alter]);
+    expect(lookupSessionFileSize(APP, C)).toBeGreaterThan(0);
+    expect(readSessionDisplayInfo(APP, C).customTitle).toBe("sub2 agent");
+    expect(findSessionsByName(APP, "sub2 agent")).toEqual([C]);
+    expect(listProjectSessions(APP).map((f) => f.sessionId).sort()).toEqual([A, C].sort());
+  });
+
+  it("a symlinked projects dir is still rejected when dirs are NOT configured explicitly", async () => {
+    const { findProjectDir } = await import("../../src/claude-dir");
+    const realProjects = fs.mkdtempSync(path.join(path.dirname(h.dir), "elsewhere-"));
+    fs.mkdirSync(path.join(realProjects, "-home-u-app"));
+    fs.rmSync(path.join(h.dir, "projects"), { recursive: true });
+    fs.symlinkSync(realProjects, path.join(h.dir, "projects"));
+    expect(findProjectDir(APP)).toBeUndefined();
+  });
+
+  it("a symlinked projects dir pointing OUTSIDE the configured dirs is rejected", async () => {
+    const { setClaudeConfigDirs, findProjectDirs } = await import("../../src/claude-dir");
+    const outside = fs.mkdtempSync(path.join(path.dirname(h.dir), "outside-"));
+    fs.mkdirSync(path.join(outside, "-home-u-app"));
+    fs.symlinkSync(outside, path.join(alter, "projects"));
+    h.addSession(APP, A, [userEntry("a")]);
+    setClaudeConfigDirs([h.dir, alter]);
+    expect(findProjectDirs(APP)).toEqual([h.projectDir(APP)]);
+  });
+
+  it("session file without any history entry is discovered (e.g. history in an unconfigured dir)", async () => {
+    const { discoverSessions } = await import("../../src/claude-dir");
+    h.addSession(APP, C, [userEntry("orphan prompt"), { type: "custom-title", customTitle: "orphan" }]);
+    const [s] = discoverSessions(APP);
+    expect(s).toMatchObject({ sessionId: C, firstPrompt: "orphan prompt", customTitle: "orphan" });
+    expect(s.fileSize).toBeGreaterThan(0);
+  });
+
+  it("historyStamp covers every configured history.jsonl", async () => {
+    const { setClaudeConfigDirs, historyStamp } = await import("../../src/claude-dir");
+    setClaudeConfigDirs([h.dir, alter]);
+    h.addHistory([{ display: "x", project: APP, sessionId: A, timestamp: 1 }]);
+    const s1 = historyStamp();
+    alterHistory([{ display: "y", project: APP, sessionId: B, timestamp: 2 }]);
+    expect(historyStamp()).not.toBe(s1);
+  });
+
+  it("~ is expanded and duplicates removed", async () => {
+    const { setClaudeConfigDirs, getClaudeDirs } = await import("../../src/claude-dir");
+    setClaudeConfigDirs(["~/.claude", "~/.claude", " ", h.dir]);
+    expect(getClaudeDirs()).toEqual([path.join(os.homedir(), ".claude"), h.dir]);
   });
 });
