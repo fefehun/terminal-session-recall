@@ -92,6 +92,7 @@ a cloned repository cannot make the extension run arbitrary commands.
 ```bash
 npm run typecheck && npm run test && npm run compile   # quality gate (unit + real-fs + real-process tests)
 npm run test:integration                               # real VS Code in Docker, fake claude, restart scenario
+npm run diagnose -- /path/to/workspace                 # read-only diagnostics (processes, config dirs, presets, log)
 npm run check:cli                                      # read-only check of your installed Claude CLI
                                                        #   (several dirs: -- --config-dir A --config-dir B)
 ```

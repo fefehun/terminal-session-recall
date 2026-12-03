@@ -18,6 +18,7 @@ npm run compile     # esbuild → out/
 npm run watch       # fejlesztés közben
 npm run package     # .vsix (vscode:prepublish lefordítja előtte)
 npm run check:cli   # a telepített Claude CLI kompatibilitásának ellenőrzése (csak olvas)
+npm run diagnose -- <munkaterület>   # hibakereséshez: futó claude-ok, konfigurációs mappák, presetek, napló (csak olvas)
 ```
 
 **Minőségkapu** (minden munka végén kötelező): `npm run typecheck && npm run test && npm run compile`
