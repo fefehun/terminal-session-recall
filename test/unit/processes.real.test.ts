@@ -159,3 +159,22 @@ describe.runIf(process.platform === "linux")("findRunningClaudeSessionIds on rea
     await waitFor(() => (!findRunningClaudeSessionIds()!.has(OTHER) ? true : undefined));
   });
 });
+
+describe.runIf(process.platform === "linux")("registry-based identification with real processes", () => {
+  it("a claude started with --continue is identified only through the registry (procStart must match)", async () => {
+    const { identifyRunningSessions, procStartTicks } = await import("../../src/process-inspector");
+    const CONT = "c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c0";
+    const sh = startShell("claude --continue; true", "/", fakeEnv({ FAKE_CLAUDE_STAY_MS: "10000" }));
+    const { inspectClaudeProcess: inspect } = await import("../../src/process-inspector");
+    const info = await waitFor(() => inspect(sh.pid!));
+    const start = procStartTicks(info.pid);
+    expect(start).toMatch(/^\d+$/);
+    const noReg = identifyRunningSessions([], () => undefined);
+    expect(noReg.byPid.has(info.pid)).toBe(false);
+    expect(noReg.unidentified.some((p) => p.pid === info.pid)).toBe(true);
+    const withReg = identifyRunningSessions([{ pid: info.pid, sessionId: CONT, procStart: start }], () => undefined);
+    expect(withReg.byPid.get(info.pid)).toBe(CONT);
+    const stale = identifyRunningSessions([{ pid: info.pid, sessionId: CONT, procStart: "1" }], () => undefined);
+    expect(stale.byPid.has(info.pid)).toBe(false);
+  });
+});

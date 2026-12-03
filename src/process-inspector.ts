@@ -232,3 +232,56 @@ export function listClaudeProcesses(procRoot = "/proc"): ClaudeProcess[] | undef
   }
   return out;
 }
+
+/** starttime (clock ticks since boot, field 22 of /proc/<pid>/stat) as string; undefined if unknown */
+export function procStartTicks(pid: number, procRoot = "/proc"): string | undefined {
+  try {
+    const stat = fs.readFileSync(path.join(procRoot, String(pid), "stat"), "utf-8");
+    return parseStatStartTime(stat);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Pure: field 22 of a /proc/<pid>/stat line (comm may contain spaces/parentheses) */
+export function parseStatStartTime(stat: string): string | undefined {
+  const close = stat.lastIndexOf(")");
+  if (close < 0) return undefined;
+  const fields = stat.slice(close + 2).trim().split(/\s+/); // fields[0] = field 3 (state)
+  const v = fields[22 - 3];
+  return v && /^\d+$/.test(v) ? v : undefined;
+}
+
+export interface RegistryEntry {
+  readonly pid: number;
+  readonly sessionId: string;
+  readonly procStart?: string;
+}
+
+/**
+ * pid → sessionId for every running Claude process: first from the CLI's own registry
+ * (process alive, is claude, procStart matches), else from argv (id, or name resolved by `resolveName`).
+ * Linux only (procfs); elsewhere only what argv-free registry entries can tell is skipped.
+ */
+export function identifyRunningSessions(
+  registry: readonly RegistryEntry[],
+  resolveName: (cwd: string, name: string) => string | undefined,
+  procRoot = "/proc",
+): { bySession: Map<string, number[]>; byPid: Map<number, string>; unidentified: ClaudeProcess[] } {
+  const procs = listClaudeProcesses(procRoot) ?? [];
+  const regByPid = new Map(registry.map((r) => [r.pid, r]));
+  const byPid = new Map<number, string>();
+  const unidentified: ClaudeProcess[] = [];
+  for (const p of procs) {
+    const reg = regByPid.get(p.pid);
+    let id: string | undefined;
+    if (reg && (reg.procStart === undefined || reg.procStart === procStartTicks(p.pid, procRoot))) id = reg.sessionId;
+    if (!id && p.launch.kind === "id") id = p.launch.sessionId;
+    if (!id && p.launch.kind === "name") id = resolveName(p.cwd, p.launch.name);
+    if (id) byPid.set(p.pid, id);
+    else unidentified.push(p);
+  }
+  const bySession = new Map<string, number[]>();
+  for (const [pid, id] of byPid) bySession.set(id, [...(bySession.get(id) ?? []), pid]);
+  return { bySession, byPid, unidentified };
+}

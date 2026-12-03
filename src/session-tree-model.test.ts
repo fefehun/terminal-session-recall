@@ -222,3 +222,24 @@ describe("All projects", () => {
     expect(group(t, "completed").items.map((i) => i.id)).toEqual([`completed:${id(3)}`]);
   });
 });
+
+describe("preset link on Resumable / Completed / All projects", () => {
+  it("marks items whose session already has a preset", () => {
+    const t = buildSessionTree(inputs({
+      mappings: [m({ sessionId: id(1), status: "inactive" }), m({ sessionId: id(2), status: "completed" })],
+      discovered: [d({ sessionId: id(7) })],
+      allSessions: [{ sessionId: id(5), cwd: "/p", label: "x", mtimeMs: NOW, size: 1 }, { sessionId: id(6), cwd: "/p", label: "y", mtimeMs: NOW, size: 1 }],
+      presets: [
+        { label: "P1", cwd: "/w", sessionId: id(1) }, { label: "P2", cwd: "/w", sessionId: id(2) },
+        { label: "P7", cwd: "/w", sessionId: id(7) }, { label: "P5", cwd: "/p", sessionId: id(5) },
+      ],
+    }));
+    const res = group(t, "resumable").items;
+    expect(res.find((i) => i.mapping?.sessionId === id(1))?.presetLabel).toBe("P1");
+    expect(res.find((i) => i.discovered?.sessionId === id(7))?.presetLabel).toBe("P7");
+    expect(group(t, "completed").items[0].presetLabel).toBe("P2");
+    const all = group(t, "all").projects![0].items;
+    expect(all.find((i) => i.session?.sessionId === id(5))?.presetLabel).toBe("P5");
+    expect(all.find((i) => i.session?.sessionId === id(6))?.presetLabel).toBeUndefined();
+  });
+});

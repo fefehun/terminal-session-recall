@@ -43,6 +43,8 @@ const OTHER_ID = env("TSR_OTHER_ID");
 const ELSEWHERE_ID = env("TSR_ELSEWHERE_ID");
 const OTHER_NAMED_ID = env("TSR_OTHER_NAMED_ID");
 const NOT_STARTABLE = JSON.parse(env("TSR_NOT_STARTABLE")) as string[];
+const CONT_DIR = env("TSR_CONT_DIR");
+const CONT_ID = env("TSR_CONT_ID");
 
 const readLog = (): FakeRecord[] =>
   fs.existsSync(LOG)
@@ -299,6 +301,36 @@ if (PHASE === "1") {
       if (Date.now() > end) throw new Error("live session is still offered in All projects");
       await sleep(500);
     }
+  });
+
+  test("a claude started with --continue is identified via the CLI registry → Adopt with the exact session", async () => {
+    const term = vscode.window.createTerminal({ name: "continue claude", cwd: CONT_DIR });
+    term.sendText(`${FAKE} --continue`);
+    await waitFor("continue claude running", () => readLog().some((r) => r.argv[0] === "--continue" && r.cwd === CONT_DIR));
+    const end = Date.now() + 20_000;
+    let item: TreeItemModel | undefined;
+    while (!(item = (await allProjectItems()).find((i) => i.session?.sessionId === CONT_ID && i.kind === "adoptable"))) {
+      if (Date.now() > end) throw new Error("--continue session not offered as adoptable");
+      await sleep(500);
+    }
+    assert.equal(item.terminalName, "continue claude");
+    await vscode.commands.executeCommand("claudeResurrect.view.adopt", { type: "item", item });
+    await waitFor("adopted with exact id", () => mapping(CONT_ID)?.terminalName === "continue claude");
+  });
+
+  test("Save as Preset on a NOT running session (All projects) without starting it", async () => {
+    const item = (await allProjectItems()).find((i) => i.session?.sessionId === ELSEWHERE_ID && i.kind === "available");
+    assert.ok(item, "stopped session offered");
+    assert.equal(item!.presetLabel, undefined);
+    const before = readLog().length;
+    await vscode.commands.executeCommand("claudeResurrect.view.saveAsPreset", { type: "item", item }, "elsewhere preset");
+    const presetsOf = (): { sessionId?: string; label: string; cwd: string }[] =>
+      vscode.workspace.getConfiguration("claudeResurrect").get<{ sessionId?: string; label: string; cwd: string }[]>("sessionPresets", []);
+    await waitFor("preset saved", () => presetsOf().some((p) => p.sessionId === ELSEWHERE_ID && p.label === "elsewhere preset"));
+    assert.equal(presetsOf().find((p) => p.sessionId === ELSEWHERE_ID)?.cwd, OTHER_DIR);
+    assert.equal(readLog().length, before, "nothing was started");
+    const after = (await allProjectItems()).find((i) => i.session?.sessionId === ELSEWHERE_ID);
+    assert.equal(after?.presetLabel, "elsewhere preset");
   });
 
   test("Save as Preset: a launched Live session gets a preset; saving again does not duplicate", async () => {

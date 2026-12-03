@@ -29,6 +29,8 @@ export const NOHIST_ID = "99999999-9999-4999-8999-999999999999";
 export const OTHER_ID = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1";
 export const ELSEWHERE_ID = "a2a2a2a2-a2a2-4a2a-8a2a-a2a2a2a2a2a2";
 export const OTHER_NAMED_ID = "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3";
+/** A folder with one session, run with `claude --continue` (only the CLI registry tells which session) */
+export const CONT_ID = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
 /** Not startable → must never be shown */
 export const NOT_STARTABLE: Record<string, string> = {
   empty: "b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1",
@@ -97,6 +99,10 @@ async function main(): Promise<void> {
   seedSession(claudeDir, goneDir, NOT_STARTABLE.missingDir, "ghost", undefined, false); // goneDir never created
   fs.writeFileSync(path.join(otherProj, `${NOT_STARTABLE.wrongFolder}.jsonl`),
     JSON.stringify({ type: "user", message: { role: "user", content: "moved" }, cwd: workspace }) + "\n");
+
+  const contDir = path.join(sandbox, "continue-project");
+  fs.mkdirSync(contDir, { recursive: true });
+  seedSession(claudeDir, contDir, CONT_ID, "continued-agent", undefined, false);
 
   // Central (user) settings: read both config dirs
   fs.mkdirSync(path.join(userData, "User"), { recursive: true });
@@ -179,6 +185,8 @@ async function main(): Promise<void> {
           TSR_OTHER_ID: OTHER_ID,
           TSR_ELSEWHERE_ID: ELSEWHERE_ID,
           TSR_OTHER_NAMED_ID: OTHER_NAMED_ID,
+          TSR_CONT_DIR: contDir,
+          TSR_CONT_ID: CONT_ID,
           TSR_NOT_STARTABLE: JSON.stringify(Object.values(NOT_STARTABLE)),
         },
       });

@@ -13,6 +13,7 @@ import {
   listAllSessionFiles,
   listProjectSessions,
   readSessionDisplayInfoByFile,
+  readSessionRegistry,
   setClaudeConfigDirs,
   toStartable,
   type StartableSession,
@@ -23,13 +24,13 @@ import {
   readSessionLaunchHints,
   resolveDisplayName,
 } from "./claude-dir";
-import { findRunningClaudeSessionIds, inspectClaudeProcess, listClaudeProcesses, type LaunchInfo } from "./process-inspector";
+import { identifyRunningSessions, inspectClaudeProcess } from "./process-inspector";
 import { chooseAdoptSession, type AdoptCandidate } from "./adopt-plan";
 import { getProcessStartTime } from "./process-check";
 import { planRestore } from "./restore-plan";
 import { isSameOrSubPath, normalizePath } from "./normalize-path";
 import { openPresetsPanel } from "./preset-webview";
-import { applyRenameToPresets, presetFromMapping, sanitizePresets, suggestPresetLabel } from "./preset-utils";
+import { applyRenameToPresets, presetFromMapping, sanitizePresets, suggestPresetLabel, type PresetSource } from "./preset-utils";
 import { formatAge, formatSize } from "./format";
 import { SessionTreeProvider, type SessionNode } from "./session-tree";
 import type { AllSessionInput, GroupModel, TreeInputs } from "./session-tree-model";
@@ -124,31 +125,30 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     }
   };
 
-  /** Running claude processes → which sessions run, which run in which untracked terminal */
+  /** Running claude processes → which sessions run (CLI registry first, then argv) */
   interface RunningInfo {
     readonly runningIds: Set<string>;
-    /** dirs where a claude runs whose session could not be identified (--continue / plain / ambiguous name) */
+    /** claude pid → session id */
+    readonly byPid: Map<number, string>;
+    /** dirs where a claude runs whose session could not be identified at all */
     readonly unknownCwds: Set<string>;
   }
-  const resolveLaunchId = (cwd: string, launch: LaunchInfo): string | undefined => {
-    if (launch.kind === "id") return launch.sessionId;
-    if (launch.kind === "name") {
-      const ids = findSessionsByName(cwd, launch.name);
-      return ids.length === 1 ? ids[0] : undefined;
-    }
-    return undefined;
-  };
+  const warnedDuplicates = new Set<string>();
   const runningInfo = (): RunningInfo => {
-    const runningIds = new Set<string>();
-    const unknownCwds = new Set<string>();
-    for (const p of listClaudeProcesses() ?? []) {
-      const id = resolveLaunchId(p.cwd, p.launch);
-      if (id) runningIds.add(id);
-      else unknownCwds.add(normalizePath(p.cwd));
+    const r = identifyRunning();
+    for (const [id, pids] of r.bySession) {
+      if (pids.length > 1 && !warnedDuplicates.has(id)) {
+        warnedDuplicates.add(id);
+        log.warn(`session ${id.slice(0, 8)} is running in ${pids.length} processes at once (pids ${pids.join(", ")})`);
+      }
     }
-    return { runningIds, unknownCwds };
+    return {
+      runningIds: new Set(r.bySession.keys()),
+      byPid: r.byPid,
+      unknownCwds: new Set(r.unidentified.map((p) => normalizePath(p.cwd))),
+    };
   };
-  let lastRunning: RunningInfo = { runningIds: new Set(), unknownCwds: new Set() };
+  let lastRunning: RunningInfo = { runningIds: new Set(), byPid: new Map(), unknownCwds: new Set() };
 
   // --- Sidebar: Sessions view ---
   const displayCache = new Map<string, string>();
@@ -162,13 +162,14 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       const trackedIds = new Set(mappings.map((m) => m.sessionId));
       discovered = discoveredCache.value.filter((d) => !trackedIds.has(d.sessionId));
     }
+    lastRunning = runningInfo();
     const adoptIn = new Map<string, { terminalName: string; pid?: number }>();
     const untrackedTerminals = await Promise.all(
       getUntrackedTerminals(store, terminalSessionMap).map(async (t) => {
         const pid = await withTimeout(t.processId, 1000);
         const info = process.platform === "linux" && pid ? inspectClaudeProcess(pid) : undefined;
         if (info) {
-          const id = resolveLaunchId(info.cwd, info.launch);
+          const id = lastRunning.byPid.get(info.pid);
           if (id) adoptIn.set(id, { terminalName: t.name, ...(pid ? { pid } : {}) });
         }
         const claudeRunning = process.platform === "linux" && pid ? info !== undefined : undefined;
@@ -177,7 +178,6 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     );
 
     // All projects: startable, not live in this window, not running elsewhere (adoptable ones stay)
-    lastRunning = runningInfo();
     if (!allScanning && Date.now() - lastAllScan > 5000) void scanAllProjects();
     const openNames = new Set(vscode.window.terminals.map((t) => t.name));
     const liveHere = new Set(windowMappings().filter((m) => m.status === "active" && openNames.has(m.terminalName)).map((m) => m.sessionId));
@@ -545,8 +545,29 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     }),
     // Save a running (Live) session as a preset. Optional 2nd argument: the label (tests / keybindings).
     vscode.commands.registerCommand("claudeResurrect.view.saveAsPreset", async (node?: SessionNode, labelArg?: unknown) => {
-      if (node?.type !== "item" || !node.item.mapping) return;
-      const m = node.item.mapping;
+      if (node?.type !== "item") return;
+      const { mapping: tracked, discovered, session } = node.item;
+      // Source of the preset: a tracked session (running or not), a history session, or an All-projects session
+      const m: PresetSource | undefined = tracked
+        ? (tracked.launch?.extraArgs
+          ? tracked
+          : { ...tracked, launch: { ...tracked.launch, extraArgs: readSessionLaunchHints(tracked.projectPath, tracked.sessionId) } })
+        : discovered
+          ? {
+            sessionId: discovered.sessionId,
+            projectPath: discovered.projectPath,
+            terminalName: discovered.customTitle ?? (discovered.firstPrompt.slice(0, 40) || discovered.sessionId.slice(0, 8)),
+            launch: { extraArgs: readSessionLaunchHints(discovered.projectPath, discovered.sessionId) },
+          }
+          : session
+            ? {
+              sessionId: session.sessionId,
+              projectPath: session.cwd,
+              terminalName: session.label,
+              launch: { extraArgs: readSessionLaunchHints(session.cwd, session.sessionId) },
+            }
+            : undefined;
+      if (!m) return;
       const existing = getSessionPresets();
       const already = existing.find((p) => p.sessionId === m.sessionId);
       if (already) {
@@ -571,9 +592,9 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       const result = presetFromMapping(m, label, existing, getUserName());
       if (result.kind === "exists") return;
       await savePresets([...existing, result.preset]);
-      // From now on the session is preset-backed: keep its terminal name when restored
-      const current = store.getAll().find((x) => x.sessionId === m.sessionId) ?? m;
-      await store.upsert({ ...current, launch: { ...current.launch, presetLabel: result.preset.label } });
+      // A tracked session is preset-backed from now on: keep its terminal name when restored
+      const current = store.getAll().find((x) => x.sessionId === m.sessionId);
+      if (current) await store.upsert({ ...current, launch: { ...current.launch, presetLabel: result.preset.label } });
       log.info(`saveAsPreset: ${m.sessionId.slice(0, 8)} → preset "${result.preset.label}"`);
       vscode.window.showInformationMessage(
         `Terminal Session Recall: saved preset "${result.preset.label}" for session ${m.sessionId.slice(0, 8)}.`,
@@ -911,7 +932,7 @@ async function reconcileActiveSessions(
     active: [...running, ...restorable],
     aliveIds: new Set(running.map((m) => m.sessionId)),
     terminals,
-    runningClaudeIds: findRunningClaudeSessionIds(),
+    runningClaudeIds: process.platform === "linux" ? new Set(identifyRunning().bySession.keys()) : undefined,
   });
 
   const toRestore: SessionMapping[] = [];
@@ -1219,9 +1240,13 @@ async function resolveAdoptTarget(
         size: d.fileSize,
       }));
   }
-  const byName = info?.launch.kind === "name" && cwd ? findSessionsByName(cwd, info.launch.name) : [];
+  // Exact id from the CLI's process registry (works for --continue / plain claude too)
+  const registeredId = info ? identifyRunning().byPid.get(info.pid) : undefined;
+  const launch = registeredId ? { kind: "id" as const, sessionId: registeredId } : info?.launch;
+  if (registeredId) log.info(`adopt: claude pid ${info?.pid} runs session ${registeredId.slice(0, 8)} (CLI registry / argv)`);
+  const byName = launch?.kind === "name" && cwd ? findSessionsByName(cwd, launch.name) : [];
   const takenBy = attachedElsewhere(store, terminalSessionMap, terminal);
-  const choice = chooseAdoptSession({ launch: info?.launch, byName, candidates, takenBy });
+  const choice = chooseAdoptSession({ launch, byName, candidates, takenBy });
   const target = (sessionId: string, projectPath: string, reason: string): AdoptTarget =>
     ({ sessionId, projectPath, reason, ...(info?.userName ? { userName: info.userName } : {}) });
 
@@ -1277,6 +1302,14 @@ async function resolveAdoptTarget(
       return target(id, cwd ?? workspacePath, "entered manually");
     }
   }
+}
+
+/** Which session runs in which claude process (CLI registry first, then argv) */
+function identifyRunning(): ReturnType<typeof identifyRunningSessions> {
+  return identifyRunningSessions(readSessionRegistry(), (cwd, name) => {
+    const ids = findSessionsByName(cwd, name);
+    return ids.length === 1 ? ids[0] : undefined;
+  });
 }
 
 /** Open terminals the extension does not track */

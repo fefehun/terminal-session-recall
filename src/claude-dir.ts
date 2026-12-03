@@ -730,3 +730,63 @@ export function isStartableSession(projectPath: string, sessionId: string): bool
 export function readSessionDisplayInfoByFile(file: string): SessionDisplayInfo {
   return readSessionFileInfo(file) ?? { customTitle: undefined, firstPrompt: undefined };
 }
+
+// --- Registry of running CLI processes: <config>/sessions/<pid>.json ---------------------------------
+// Written by the Claude CLI for every running process (verified on 2.1.334): pid, sessionId, cwd, name,
+// procStart (= starttime from /proc/<pid>/stat), status. Identifies sessions started with --continue,
+// plain `claude` or the interactive --resume picker, where argv has no session id.
+
+export interface SessionRegistryRecord {
+  readonly pid: number;
+  readonly sessionId: string;
+  readonly cwd?: string;
+  readonly name?: string;
+  /** starttime ticks of the process (to detect stale files / reused PIDs) */
+  readonly procStart?: string;
+}
+
+/** Pure parser (exported for tests) */
+export function parseSessionRegistryRecord(text: string): SessionRegistryRecord | undefined {
+  try {
+    const d = JSON.parse(text) as { pid?: unknown; sessionId?: unknown; cwd?: unknown; name?: unknown; procStart?: unknown };
+    if (typeof d.pid !== "number" || !Number.isInteger(d.pid) || d.pid <= 0) return undefined;
+    if (typeof d.sessionId !== "string" || !isValidSessionId(d.sessionId)) return undefined;
+    return {
+      pid: d.pid,
+      sessionId: d.sessionId,
+      ...(typeof d.cwd === "string" ? { cwd: d.cwd } : {}),
+      ...(typeof d.name === "string" ? { name: d.name } : {}),
+      ...(typeof d.procStart === "string" || typeof d.procStart === "number" ? { procStart: String(d.procStart) } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** All registry records of every configured config dir (a shared/symlinked sessions dir is read once). */
+export function readSessionRegistry(): SessionRegistryRecord[] {
+  const seen = new Set<string>();
+  const out: SessionRegistryRecord[] = [];
+  for (const dir of getClaudeDirs()) {
+    const sessionsDir = path.join(dir, "sessions");
+    const real = realpathOrUndefined(sessionsDir);
+    if (!real || seen.has(real)) continue;
+    seen.add(real);
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(sessionsDir);
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (!/^\d+\.json$/.test(e)) continue;
+      try {
+        const rec = parseSessionRegistryRecord(fs.readFileSync(path.join(sessionsDir, e), "utf-8"));
+        if (rec && `${rec.pid}.json` === e) out.push(rec);
+      } catch {
+        // unreadable / vanished
+      }
+    }
+  }
+  return out;
+}

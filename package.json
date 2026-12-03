@@ -2,7 +2,7 @@
   "name": "terminal-session-recall",
   "displayName": "Terminal Session Recall (fefehun)",
   "description": "Automatically resume Claude Code CLI sessions after VSCode restart",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "publisher": "fefehun",
   "license": "MIT",
   "icon": "art/icon.png",
@@ -311,7 +311,7 @@
         },
         {
           "command": "claudeResurrect.view.resume",
-          "when": "view == claudeResurrect.sessions && viewItem =~ /^(resumable|completed|available|stale(\\+preset)?)$/",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^(resumable|completed|available|stale)(\\+preset)?$/",
           "group": "inline@1"
         },
         {
@@ -331,12 +331,12 @@
         },
         {
           "command": "claudeResurrect.view.saveAsPreset",
-          "when": "view == claudeResurrect.sessions && viewItem =~ /^(live|stale)$/",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^(live|stale|resumable|completed|available)$/",
           "group": "inline@3"
         },
         {
           "command": "claudeResurrect.view.saveAsPreset",
-          "when": "view == claudeResurrect.sessions && viewItem =~ /^(live|stale)$/",
+          "when": "view == claudeResurrect.sessions && viewItem =~ /^(live|stale|resumable|completed|available)$/",
           "group": "1_preset@1"
         }
       ],

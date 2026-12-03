@@ -117,6 +117,10 @@ function sessionTooltip(title: string, rows: readonly [string, string | undefine
 }
 
 export function buildSessionTree(input: TreeInputs): GroupModel[] {
+  const presetOf = (sessionId: string): { presetLabel: string } | Record<string, never> => {
+    const p = input.presets.find((x) => x.sessionId === sessionId);
+    return p ? { presetLabel: p.label } : {};
+  };
   const byRecent = <T extends { lastSeen: number }>(a: T, b: T): number => b.lastSeen - a.lastSeen;
 
   // --- Live ---
@@ -185,6 +189,7 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
           description: [formatSize(input.fileSize(e.m)), formatAge(e.m.lastSeen, input.now)].filter(Boolean).join(" · "),
           tooltip: sessionTooltip(name, [["Session", e.m.sessionId], ["Directory", e.m.projectPath], ["Origin", originTag(e.m)]]),
           mapping: e.m,
+          ...presetOf(e.m.sessionId),
         };
       }
       const name = e.d.customTitle ?? (e.d.firstPrompt.slice(0, 60) || short(e.d.sessionId));
@@ -195,6 +200,7 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
         description: ["not tracked", formatSize(e.d.fileSize), formatAge(e.d.lastSeen, input.now)].filter(Boolean).join(" · "),
         tooltip: sessionTooltip(name, [["Session", e.d.sessionId], ["Directory", e.d.projectPath], ["Origin", "started outside the extension"]]),
         discovered: e.d,
+        ...presetOf(e.d.sessionId),
       };
     });
 
@@ -213,6 +219,7 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
         description: [formatSize(input.fileSize(m)), formatAge(m.lastSeen, input.now)].filter(Boolean).join(" · "),
         tooltip: sessionTooltip(name, [["Session", m.sessionId], ["Directory", m.projectPath], ["Origin", originTag(m)]]),
         mapping: m,
+        ...presetOf(m.sessionId),
       };
     });
 
@@ -293,6 +300,9 @@ function buildAllProjects(input: TreeInputs): GroupModel {
             ["Action", x.adoptIn ? `Adopt — already running in terminal "${x.adoptIn.terminalName}"` : "Resume in a new terminal"],
           ]),
           session: { sessionId: x.sessionId, cwd: x.cwd, label: x.label },
+          ...(input.presets.some((p) => p.sessionId === x.sessionId)
+            ? { presetLabel: input.presets.find((p) => p.sessionId === x.sessionId)!.label }
+            : {}),
           ...(x.adoptIn ? { terminalName: x.adoptIn.terminalName, ...(x.adoptIn.pid !== undefined ? { terminalPid: x.adoptIn.pid } : {}) } : {}),
         })),
       };

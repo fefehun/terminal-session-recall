@@ -27,6 +27,43 @@ if (argv[0] === "--help") {
   process.exit(0);
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The session this process runs, like the real CLI decides it (id / --continue = newest in folder) */
+function currentSessionId() {
+  const path = require("path");
+  const i = argv.findIndex((a) => a === "--session-id" || a === "--resume");
+  if (i >= 0 && UUID.test(argv[i + 1] || "")) return argv[i + 1];
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  if (argv.includes("--continue") && dir) {
+    const proj = path.join(dir, "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"));
+    try {
+      const files = fs.readdirSync(proj).filter((f) => UUID.test(f.slice(0, -6)) && f.endsWith(".jsonl"))
+        .map((f) => ({ f, t: fs.statSync(path.join(proj, f)).mtimeMs })).sort((a, b) => b.t - a.t);
+      if (files[0]) return files[0].f.slice(0, -6);
+    } catch { /* none */ }
+  }
+  return undefined;
+}
+
+/** Like the real CLI: <config>/sessions/<pid>.json with sessionId + procStart (field 22 of /proc/self/stat) */
+function writeRegistry(id) {
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  if (process.env.FAKE_CLAUDE_WRITE_SESSIONS !== "1" || !dir || !id) return;
+  const path = require("path");
+  let procStart;
+  try {
+    const st = fs.readFileSync("/proc/self/stat", "utf8");
+    procStart = st.slice(st.lastIndexOf(")") + 2).trim().split(/\s+/)[19];
+  } catch { /* not linux */ }
+  const sessDir = path.join(dir, "sessions");
+  fs.mkdirSync(sessDir, { recursive: true });
+  const file = path.join(sessDir, `${process.pid}.json`);
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId: id, cwd: process.cwd(), procStart, status: "busy", kind: "interactive" }));
+  process.on("exit", () => { try { fs.unlinkSync(file); } catch { /* gone */ } });
+}
+writeRegistry(currentSessionId());
+
 function writeSession() {
   const dir = process.env.CLAUDE_CONFIG_DIR;
   if (process.env.FAKE_CLAUDE_WRITE_SESSIONS !== "1" || !dir) return;
@@ -34,7 +71,7 @@ function writeSession() {
   const i = argv.findIndex((a) => a === "--session-id" || a === "--resume");
   if (i < 0 || !argv[i + 1]) return;
   const id = argv[i + 1];
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) return; // --resume <name>
+  if (!UUID.test(id)) return; // --resume <name>
   const cwd = process.cwd();
   const projDir = path.join(dir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
   fs.mkdirSync(projDir, { recursive: true });

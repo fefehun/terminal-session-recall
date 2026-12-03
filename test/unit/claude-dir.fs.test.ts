@@ -388,3 +388,26 @@ describe("all projects: only STARTABLE sessions (claude-context-sync parity)", (
     expect(parseSessionHead('{"type":"mode"}\n{bro')).toEqual({ cwd: undefined, firstPrompt: undefined, hasConversation: false });
   });
 });
+
+describe("session registry (<config>/sessions/<pid>.json)", () => {
+  it("reads valid records, ignores junk, reads a shared sessions dir once", async () => {
+    const { readSessionRegistry, setClaudeConfigDirs, parseSessionRegistryRecord } = await import("../../src/claude-dir");
+    const sessions = path.join(h.dir, "sessions");
+    fs.mkdirSync(sessions);
+    fs.writeFileSync(path.join(sessions, "123.json"), JSON.stringify({ pid: 123, sessionId: A, cwd: "/w", name: "n", procStart: "555", status: "busy" }));
+    fs.writeFileSync(path.join(sessions, "124.json"), JSON.stringify({ pid: 999, sessionId: B })); // pid ≠ file name
+    fs.writeFileSync(path.join(sessions, "125.json"), "{broken");
+    fs.writeFileSync(path.join(sessions, "126.json"), JSON.stringify({ pid: 126, sessionId: "not-a-uuid" }));
+    fs.writeFileSync(path.join(sessions, "127.abc.key"), "secret"); // key files are never read
+    const alter = path.join(path.dirname(h.dir), ".claude-alter");
+    fs.mkdirSync(alter);
+    fs.symlinkSync(sessions, path.join(alter, "sessions"));
+    setClaudeConfigDirs([h.dir, alter]);
+    try {
+      expect(readSessionRegistry()).toEqual([{ pid: 123, sessionId: A, cwd: "/w", name: "n", procStart: "555" }]);
+    } finally {
+      setClaudeConfigDirs([]);
+    }
+    expect(parseSessionRegistryRecord(JSON.stringify({ pid: 5, sessionId: A, procStart: 77 }))?.procStart).toBe("77");
+  });
+});

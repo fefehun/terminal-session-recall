@@ -144,7 +144,9 @@ implements vscode.TreeDataProvider<SessionNode>, vscode.TreeDragAndDropControlle
     ti.tooltip = new vscode.MarkdownString(it.tooltip);
     ti.iconPath = ICONS[it.kind];
     // "live" / "stale", plus "+preset" when a preset exists (hides the Save as Preset button)
-    ti.contextValue = (it.kind === "live" || it.kind === "stale") && it.presetLabel ? `${it.kind}+preset` : it.kind;
+    // "+preset" when a preset exists for the session (hides the Save as Preset button)
+    const presetable = ["live", "stale", "resumable", "completed", "available"].includes(it.kind);
+    ti.contextValue = presetable && it.presetLabel ? `${it.kind}+preset` : it.kind;
     // Single click only does harmless things (focus); launching is an explicit inline action
     if (it.kind === "live" || it.kind === "untracked") {
       ti.command = { command: "claudeResurrect.view.focus", title: "Focus Terminal", arguments: [node] };

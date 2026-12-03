@@ -20,6 +20,8 @@
   - **All projects** — every startable session of every project (all `claudeConfigDirs`), grouped by folder →
     **Resume**, or **Adopt** if it already runs in an untracked terminal; sessions running elsewhere are hidden.
     Only sessions that can actually be resumed are shown (anywhere in the view)
+- **Running sessions are identified exactly** through the Claude CLI's process registry (`<config>/sessions/<pid>.json`),
+  also for `claude --continue` / plain `claude`; **Save as Preset** works on any startable session, without starting it
   - title bar: New Session, Manage Presets, Refresh; `…`: Adopt, Show Menu, Dump State, Reset Live Order
 - **Live order** — follows the terminal opening order; drag & drop in the Live group for a custom order
   (Reset Live Order to go back). Auto-restore recreates terminals in that order, so after a restart the

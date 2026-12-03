@@ -24,6 +24,7 @@ A CLI auto-update-et érdemes kikapcsolni, és tudatosan frissíteni (pl. `claud
 | 5 | Session JSONL: `type:"user"` + `message.content` (string vagy `[{type:"text"}]`) | `parseSessionDisplayInfo` | Első prompt nem jelenik meg |
 | 6 | Session JSONL: `type:"custom-title"` + `customTitle` (`/title`) | `parseSessionDisplayInfo` | Egyedi cím nem jelenik meg |
 | 6b | Session JSONL: `agent-name` + `agentName` (`--name`), `ai-title` + `aiTitle`; a nevek a fájlban ismétlődnek (a végéről olvassuk) | `scanTailForTitles`, `findSessionsByName` | Név szerinti adopt nem találja a munkamenetet → választólista |
+| 6c | Folyamat-nyilvántartás `<config>/sessions/<pid>.json`: `pid`, `sessionId`, `cwd`, `name`, `procStart` (= `/proc/<pid>/stat` 22. mező) | `readSessionRegistry`, `identifyRunningSessions` | `--continue` / sima `claude` nem azonosítható (marad a parancssor alapú felismerés) |
 | 7 | Session JSONL: felső szintű `permissionMode` (`bypassPermissions`) | `parseLaunchHints` (adopt) | Adopt nem viszi át a `--dangerously-skip-permissions`-t |
 | 8 | Resume párbeszéd szövege: `Resume from summary` (CLI ≥ 2.1.90) | `extension.ts` `RESUME_DIALOG_PATTERN` | Nagy munkamenet resume-nál a dialógus kézi választást vár |
 | 9 | A CLI folyamat neve `claude` (natív) vagy `node …/@anthropic-ai/claude-code/…` | `process-inspector.ts` `isClaudeArgv` | Adopt procfs-detektálás nem talál semmit (van fallback) |

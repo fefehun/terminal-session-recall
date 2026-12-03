@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0 (fefehun)
+
+- Add: **exact identification of every running claude** via the CLI's own process registry
+  `<config>/sessions/<pid>.json` (session id, cwd, name, procStart) — sessions started with `--continue`, plain
+  `claude` or the interactive `--resume` picker are recognised now (before: only ids/names in the command line).
+  Stale files / reused PIDs are ignored (procStart must equal the process start in `/proc/<pid>/stat`).
+  Used by Adopt (exact session, no picker), All projects (Adopt vs hidden), Resume safety and startup restore.
+  A session running in several processes at once is logged as a warning.
+- Add: **Save as Preset without starting** — also on All projects, Resumable and Completed items (only when the
+  session has no preset yet); startup flags read from the session file
+
 ## 2.4.0 (fefehun)
 
 - Add: **All projects** group in the Sessions sidebar — every STARTABLE session of every project of every configured

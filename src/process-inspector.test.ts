@@ -12,6 +12,8 @@ import {
   findRunningClaudeSessionIds,
   launchFromArgv,
   listClaudeProcesses,
+  parseStatStartTime,
+  identifyRunningSessions,
 } from "./process-inspector";
 
 const ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -53,12 +55,15 @@ describe("pure procfs parsers", () => {
 
 describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake procfs", () => {
   let root: string;
-  const proc = (pid: number, files: { cmdline?: string; children?: string; cwd?: string; uid?: number }): void => {
+  const proc = (pid: number, files: { cmdline?: string; children?: string; cwd?: string; uid?: number; start?: string }): void => {
     const dir = path.join(root, String(pid));
     fs.mkdirSync(path.join(dir, "task", String(pid)), { recursive: true });
     fs.writeFileSync(path.join(dir, "cmdline"), files.cmdline ?? "");
     fs.writeFileSync(path.join(dir, "task", String(pid), "children"), files.children ?? "");
     fs.writeFileSync(path.join(dir, "status"), `Uid:\t${files.uid ?? os.userInfo().uid}\t0\t0\t0\n`);
+    const f = Array.from({ length: 50 }, (_, i) => String(i + 3));
+    f[22 - 3] = files.start ?? "1000";
+    fs.writeFileSync(path.join(dir, "stat"), `${pid} (claude x) ${f.join(" ")}\n`);
     if (files.cwd) fs.symlinkSync(files.cwd, path.join(dir, "cwd"));
   };
 
@@ -68,6 +73,9 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
     proc(200, { cmdline: "su\0-\0bob\0", children: "300" });
     proc(300, { cmdline: `claude\0--resume\0${ID}\0`, cwd: "/work/app" });
     proc(500, { cmdline: "bash\0" });
+    proc(600, { cmdline: "claude\0--continue\0", cwd: "/work/c", start: "7777" });
+    proc(700, { cmdline: "claude\0--resume\0my-agent\0", cwd: "/work/n" });
+    proc(800, { cmdline: "claude\0", cwd: "/work/p" });
   });
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -81,10 +89,28 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
   });
 
   it("listClaudeProcesses: claude processes with cwd and launch kind", () => {
-    expect(listClaudeProcesses(root)).toEqual([{ pid: 300, cwd: "/work/app", launch: { kind: "id", sessionId: ID } }]);
+    expect(listClaudeProcesses(root)!.map((p) => [p.pid, p.launch.kind])).toEqual([[300, "id"], [600, "continue"], [700, "name"], [800, "plain"]]);
   });
 
-  it("findRunningClaudeSessionIds lists session ids of claude processes only", () => {
+  it("identifyRunningSessions: registry (procStart checked) first, then argv; rest unidentified", () => {
+    const C1 = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+    const STALE = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+    const N1 = "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1";
+    const r = identifyRunningSessions(
+      [
+        { pid: 600, sessionId: C1, procStart: "7777" }, // --continue identified via registry
+        { pid: 800, sessionId: STALE, procStart: "1" }, // PID reused → ignored
+        { pid: 999, sessionId: STALE }, // process gone → ignored
+      ],
+      (cwd, name) => (cwd === "/work/n" && name === "my-agent" ? N1 : undefined),
+      root,
+    );
+    expect(Object.fromEntries(r.byPid)).toEqual({ 300: ID, 600: C1, 700: N1 });
+    expect(r.unidentified.map((p) => p.pid)).toEqual([800]);
+    expect(r.bySession.get(ID)).toEqual([300]);
+  });
+
+  it("findRunningClaudeSessionIds lists session ids of claude processes only (argv ids)", () => {
     expect([...findRunningClaudeSessionIds(root)!]).toEqual([ID]);
   });
 });
@@ -102,5 +128,14 @@ describe("launchFromArgv", () => {
     [["claude", "--resume"], { kind: "plain" }],
   ])("%j", (argv, expected) => {
     expect(launchFromArgv(argv)).toEqual(expected);
+  });
+});
+
+describe("parseStatStartTime", () => {
+  it("reads field 22 even when comm contains spaces and parentheses", () => {
+    const f = Array.from({ length: 50 }, (_, i) => String(i + 3));
+    f[19] = "55895087";
+    expect(parseStatStartTime(`1451011 (my (weird) name) ${f.join(" ")}`)).toBe("55895087");
+    expect(parseStatStartTime("garbage")).toBeUndefined();
   });
 });
