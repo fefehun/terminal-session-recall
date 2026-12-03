@@ -8,6 +8,7 @@ A bővítmény a Claude Code CLI nem dokumentált, belső formátumaira épül. 
 | Dátum | CLI verzió | Eredmény | Megjegyzés |
 |-------|-----------|----------|------------|
 | 2026-12-02 | 2.1.334 | ✅ `npm run check:cli` + contract tesztek | fork v2.0.0 |
+| 2026-12-03 | 2.1.335 | ✅ `npm run check:cli` (két konfigurációs mappa, nyilvántartással) + contract tesztek | fork v2.5.1; 6b/6c contract teszt |
 
 **Szabály:** CLI-frissítés után futtasd: `npm run check:cli`. Ha zöld, írd be ide az új sort.
 Ha piros, ne frissíts tovább, amíg a bővítményt nem igazítottuk.
@@ -46,4 +47,8 @@ megengedett. Ellenőrzés: `npm run check:cli -- --config-dir <A> --config-dir <
 ## Contract tesztek
 
 `src/cli-contract.test.ts` + `src/__fixtures__/cli-<verzió>/` — szanitizált, valós szerkezetű minták.
+Lefedett pontok: 1–2 (kapcsolók), 3 (history), 4 (slug), 5–6b (első prompt, címek, nevek; átnevezés után a legutolsó
+név — `session-renamed.jsonl`), 6c (nyilvántartás + `proc-stat.txt`), 7 (`permissionMode`). A 8. pontot csak a hamis CLI
+tesztje fedi (`test/unit/launch.e2e.test.ts`, a valódi szöveget nem rögzíti), a 9.-et unit teszt (`isClaudeArgv`). A heti CI (`cli-watch.yml`) csak a kapcsolókat nézi a
+legújabb CLI-n; a formátumokat a kézi `npm run check:cli` ellenőrzi valódi adaton.
 Formátumváltozásnál új fixture-mappát adj hozzá (a régit hagyd meg, ha mindkettőt támogatni akarjuk).

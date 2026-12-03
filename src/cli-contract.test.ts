@@ -7,7 +7,15 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { parseSessionDisplayInfo, parseLaunchHints, isValidSessionId } from "./claude-dir";
+import {
+  parseSessionDisplayInfo,
+  parseLaunchHints,
+  isValidSessionId,
+  readSessionDisplayInfoByFile,
+  parseSessionRegistryRecord,
+  resolveDisplayName,
+} from "./claude-dir";
+import { parseStatStartTime } from "./process-inspector";
 import { buildClaudeCommand } from "./command-builder";
 import type { HistoryEntry } from "./types";
 
@@ -38,6 +46,37 @@ describe.each(versions)("Claude CLI format contract (%s)", (version) => {
 
   it("session JSONL exposes permissionMode for adopt", () => {
     expect(parseLaunchHints(read("session.jsonl"))).toEqual(["--dangerously-skip-permissions"]);
+  });
+
+  // cli-compatibility #6b: names repeat in the file; the LAST one is current (read from the tail)
+  it("renamed session: the chunked tail reader returns the latest names", () => {
+    const info = readSessionDisplayInfoByFile(path.join(dir, "session-renamed.jsonl"));
+    expect(info.customTitle).toBe("auth refactor");
+    expect(info.agentName).toBe("auth refactor");
+    expect(info.aiTitle).toBe("Refactor auth");
+    expect(info.firstPrompt).toBe("Refactor the auth module");
+    expect(resolveDisplayName(info, "fallback")).toBe("auth refactor");
+  });
+
+  // cli-compatibility #6c: <config>/sessions/<pid>.json process registry
+  it("process registry record yields pid, sessionId, cwd, name, procStart", () => {
+    const sessionsDir = path.join(dir, "sessions");
+    const files = fs.readdirSync(sessionsDir).filter((f) => /^\d+\.json$/.test(f));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) {
+      const rec = parseSessionRegistryRecord(fs.readFileSync(path.join(sessionsDir, f), "utf-8"));
+      expect(rec).toBeDefined();
+      expect(`${rec?.pid}.json`).toBe(f); // file name = pid
+      expect(isValidSessionId(rec?.sessionId ?? "")).toBe(true);
+      expect(typeof rec?.cwd).toBe("string");
+      expect(typeof rec?.name).toBe("string");
+      expect(rec?.procStart).toMatch(/^\d+$/);
+    }
+  });
+
+  it("registry procStart equals field 22 (starttime) of /proc/<pid>/stat", () => {
+    const rec = parseSessionRegistryRecord(read("sessions/4242.json"));
+    expect(parseStatStartTime(read("proc-stat.txt"))).toBe(rec?.procStart);
   });
 });
 

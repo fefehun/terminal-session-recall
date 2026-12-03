@@ -1,0 +1,8 @@
+{"type":"user","cwd":"/home/u/app","message":{"role":"user","content":"Refactor the auth module"},"permissionMode":"default","sessionId":"22222222-2222-4222-8222-222222222222","timestamp":"2026-11-30T10:00:00.000Z","uuid":"u1","version":"2.1.334"}
+{"type":"custom-title","customTitle":"old name","sessionId":"22222222-2222-4222-8222-222222222222"}
+{"type":"agent-name","agentName":"old name","sessionId":"22222222-2222-4222-8222-222222222222"}
+{"type":"ai-title","aiTitle":"Refactor auth","sessionId":"22222222-2222-4222-8222-222222222222"}
+{"type":"assistant","cwd":"/home/u/app","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]},"sessionId":"22222222-2222-4222-8222-222222222222","uuid":"a1","version":"2.1.334"}
+{"type":"custom-title","customTitle":"auth refactor","sessionId":"22222222-2222-4222-8222-222222222222"}
+{"type":"agent-name","agentName":"auth refactor","sessionId":"22222222-2222-4222-8222-222222222222"}
+{"type":"last-prompt","lastPrompt":"Refactor the auth module","leafUuid":"a1","sessionId":"22222222-2222-4222-8222-222222222222"}

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (fefehun)
+
+- Test: contract tests for the newest CLI dependencies — names read from the end of the session file (latest name
+  after a rename) and the process registry `<config>/sessions/<pid>.json` (`procStart` = `/proc/<pid>/stat` field 22)
+- `npm run check:cli` also checks the process registry of every config dir (fields, file name = pid, `procStart`
+  of live processes); verified on CLI 2.1.335
+- No change to the extension itself
+
 ## 2.5.1 (fefehun)
 
 - Fix: **Save as Preset saves immediately** — it used to ask for the name in the top search field, which was easy to

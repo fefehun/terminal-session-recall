@@ -94,6 +94,37 @@ for (const claudeDir of claudeDirs) {
       }
     }
   }
+
+  // cli-compatibility #6c: process registry <config>/sessions/<pid>.json (only keys/counts are printed)
+  console.log(`[${claudeDir}] sessions/<pid>.json (process registry)`);
+  const sessionsDir = path.join(claudeDir, "sessions");
+  const regFiles = fs.existsSync(sessionsDir) ? fs.readdirSync(sessionsDir).filter((f) => /^\d+\.json$/.test(f)) : [];
+  if (regFiles.length === 0) {
+    warn("no registry file (no claude running from this config dir, or the CLI stopped writing it)");
+  } else {
+    let valid = 0, live = 0, startMatch = 0;
+    for (const f of regFiles) {
+      try {
+        const d = JSON.parse(fs.readFileSync(path.join(sessionsDir, f), "utf-8"));
+        if (Number.isInteger(d.pid) && `${d.pid}.json` === f && uuid.test(d.sessionId ?? "") &&
+            typeof d.cwd === "string" && /^\d+$/.test(String(d.procStart ?? ""))) valid++;
+        else continue;
+        const statPath = `/proc/${d.pid}/stat`;
+        if (process.platform === "linux" && fs.existsSync(statPath)) {
+          live++;
+          const stat = fs.readFileSync(statPath, "utf-8");
+          const fields = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/);
+          if (fields[22 - 3] === String(d.procStart)) startMatch++;
+        }
+      } catch { /* vanished / unreadable */ }
+    }
+    valid > 0 ? ok(`${valid}/${regFiles.length} records have pid (= file name), sessionId, cwd, procStart`)
+              : bad("no registry record has the expected fields");
+    if (live > 0) {
+      startMatch > 0 ? ok(`procStart = /proc/<pid>/stat field 22 for ${startMatch}/${live} live process(es)`)
+                     : bad("procStart does not match /proc/<pid>/stat field 22 for any live process");
+    }
+  }
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED — see docs/cli-compatibility.md` : "\nAll required checks passed.");
