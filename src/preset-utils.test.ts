@@ -97,3 +97,13 @@ describe("presetFromMapping (Save as Preset)", () => {
     expect(suggestPresetLabel({ sessionId: ID, projectPath: "/w", terminalName: "[ann] X" }, "ann")).toBe("X");
   });
 });
+
+describe("uniquePresetLabel", () => {
+  it("keeps a free name, numbers a taken one", async () => {
+    const { uniquePresetLabel } = await import("./preset-utils");
+    expect(uniquePresetLabel("api", ["web"])).toBe("api");
+    expect(uniquePresetLabel("api", ["api"])).toBe("api (2)");
+    expect(uniquePresetLabel("api", ["api", "api (2)", "api (3)"])).toBe("api (4)");
+    expect(uniquePresetLabel("  ", [])).toBe("preset");
+  });
+});

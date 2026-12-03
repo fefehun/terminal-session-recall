@@ -30,7 +30,9 @@ import { getProcessStartTime } from "./process-check";
 import { planRestore } from "./restore-plan";
 import { isSameOrSubPath, normalizePath } from "./normalize-path";
 import { openPresetsPanel } from "./preset-webview";
-import { applyRenameToPresets, presetFromMapping, sanitizePresets, suggestPresetLabel, type PresetSource } from "./preset-utils";
+import {
+  applyRenameToPresets, presetFromMapping, sanitizePresets, suggestPresetLabel, uniquePresetLabel, type PresetSource,
+} from "./preset-utils";
 import { formatAge, formatSize } from "./format";
 import { SessionTreeProvider, type SessionNode } from "./session-tree";
 import type { AllSessionInput, GroupModel, TreeInputs } from "./session-tree-model";
@@ -567,38 +569,81 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
               launch: { extraArgs: readSessionLaunchHints(session.cwd, session.sessionId) },
             }
             : undefined;
-      if (!m) return;
-      const existing = getSessionPresets();
-      const already = existing.find((p) => p.sessionId === m.sessionId);
-      if (already) {
-        vscode.window.showInformationMessage(
-          `Terminal Session Recall: this session already has the preset "${already.label}".`,
-        );
+      if (!m) {
+        log.warn("saveAsPreset: no session behind this item");
         return;
       }
-      const taken = (v: string): boolean => existing.some((p) => p.label === v.trim());
-      const label = typeof labelArg === "string"
-        ? labelArg
+      log.info(`saveAsPreset: clicked for ${m.sessionId.slice(0, 8)} (${m.projectPath})`);
+      try {
+        const existing = getSessionPresets();
+        const already = existing.find((p) => p.sessionId === m.sessionId);
+        if (already) {
+          log.info(`saveAsPreset: ${m.sessionId.slice(0, 8)} already has preset "${already.label}"`);
+          vscode.window.showInformationMessage(
+            `Terminal Session Recall: this session already has the preset "${already.label}".`,
+          );
+          return;
+        }
+        // Save immediately (no input box — it showed up unnoticed in the top search field and a dismissed
+        // box silently cancelled the save). Name: given label or suggestion, made unique.
+        const base = typeof labelArg === "string" ? labelArg : suggestPresetLabel(m, getUserName());
+        const label = uniquePresetLabel(base, existing.map((p) => p.label));
+        const result = presetFromMapping(m, label, existing, getUserName());
+        if (result.kind === "exists") return;
+        await savePresets([...existing, result.preset]);
+        // A tracked session is preset-backed from now on: keep its terminal name when restored
+        const current = store.getAll().find((x) => x.sessionId === m.sessionId);
+        if (current) await store.upsert({ ...current, launch: { ...current.launch, presetLabel: result.preset.label } });
+        log.info(`saveAsPreset: ${m.sessionId.slice(0, 8)} → preset "${result.preset.label}" saved`);
+        updateStatusBar();
+        void vscode.window
+          .showInformationMessage(
+            `Terminal Session Recall: saved preset "${result.preset.label}" (session ${m.sessionId.slice(0, 8)}).`,
+            "Rename",
+          )
+          .then((choice) => {
+            if (choice === "Rename") void vscode.commands.executeCommand("claudeResurrect.renamePreset", m.sessionId);
+          });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        log.error(`saveAsPreset: failed for ${m.sessionId.slice(0, 8)}: ${msg}`);
+        vscode.window.showErrorMessage(`Terminal Session Recall: could not save the preset — ${msg}`);
+      }
+    }),
+
+    // Rename a preset. Args: a Presets tree item, or a session id; optional new label (else asks).
+    vscode.commands.registerCommand("claudeResurrect.renamePreset", async (target?: unknown, newLabelArg?: unknown) => {
+      const presets = getSessionPresets();
+      const idx = typeof target === "string"
+        ? presets.findIndex((p) => p.sessionId === target)
+        : (target as SessionNode | undefined)?.type === "item" && (target as { item: { preset?: SessionPreset } }).item.preset
+          ? presets.findIndex((p) => p.label === (target as { item: { preset: SessionPreset } }).item.preset.label)
+          : -1;
+      if (idx < 0) {
+        vscode.window.showWarningMessage("Terminal Session Recall: preset not found.");
+        return;
+      }
+      const old = presets[idx];
+      const others = presets.filter((_, i) => i !== idx).map((p) => p.label);
+      const label = typeof newLabelArg === "string"
+        ? newLabelArg
         : await vscode.window.showInputBox({
-          prompt: `Save session ${m.sessionId.slice(0, 8)} as a preset — name:`,
-          value: suggestPresetLabel(m, getUserName()),
-          validateInput: (v) => (!v.trim() ? "Enter a name" : taken(v) ? "A preset with this name already exists" : undefined),
+          title: "Rename preset",
+          prompt: `New name for preset "${old.label}"`,
+          value: old.label,
+          validateInput: (v) => (!v.trim() ? "Enter a name" : others.includes(v.trim()) ? "A preset with this name already exists" : undefined),
         });
-      if (label === undefined) return;
-      if (taken(label)) {
+      if (label === undefined || label.trim() === old.label) return;
+      if (others.includes(label.trim())) {
         vscode.window.showWarningMessage(`Terminal Session Recall: a preset named "${label.trim()}" already exists.`);
         return;
       }
-      const result = presetFromMapping(m, label, existing, getUserName());
-      if (result.kind === "exists") return;
-      await savePresets([...existing, result.preset]);
-      // A tracked session is preset-backed from now on: keep its terminal name when restored
-      const current = store.getAll().find((x) => x.sessionId === m.sessionId);
-      if (current) await store.upsert({ ...current, launch: { ...current.launch, presetLabel: result.preset.label } });
-      log.info(`saveAsPreset: ${m.sessionId.slice(0, 8)} → preset "${result.preset.label}"`);
-      vscode.window.showInformationMessage(
-        `Terminal Session Recall: saved preset "${result.preset.label}" for session ${m.sessionId.slice(0, 8)}.`,
-      );
+      await savePresets(presets.map((p, i) => (i === idx ? { ...p, label: label.trim() } : p)));
+      for (const mm of store.getAll().filter((x) => x.launch?.presetLabel === old.label)) {
+        await store.upsert({ ...mm, launch: { ...mm.launch, presetLabel: label.trim() } });
+      }
+      log.info(`renamePreset: "${old.label}" → "${label.trim()}"`);
+      vscode.window.showInformationMessage(`Terminal Session Recall: preset renamed to "${label.trim()}".`);
       updateStatusBar();
     }),
 

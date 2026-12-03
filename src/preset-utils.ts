@@ -120,3 +120,14 @@ export function presetFromMapping(
 export function suggestPresetLabel(m: PresetSource, globalUserName?: string): string {
   return stripUserPrefix(m.terminalName, m.launch?.userName || globalUserName);
 }
+
+/** A label not used by any existing preset: "name", else "name (2)", "name (3)", … */
+export function uniquePresetLabel(base: string, existingLabels: readonly string[]): string {
+  const name = base.trim() || "preset";
+  const taken = new Set(existingLabels.map((l) => l.trim()));
+  if (!taken.has(name)) return name;
+  for (let i = 2; ; i++) {
+    const candidate = `${name} (${i})`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}

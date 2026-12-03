@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.1 (fefehun)
+
+- Fix: **Save as Preset saves immediately** — it used to ask for the name in the top search field, which was easy to
+  miss; dismissing it silently cancelled the save. Now: suggested name (terminal name / session title), a taken
+  name gets a number ("name (2)"), then a notification "Saved preset …" with a **Rename** button
+- Add: **Rename Preset** (notification button and Presets context menu)
+- Every Save as Preset outcome is logged and shown (saved / already has a preset / error) — no silent cancel
+
 ## 2.5.0 (fefehun)
 
 - Add: **exact identification of every running claude** via the CLI's own process registry

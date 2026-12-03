@@ -31,6 +31,10 @@ export const ELSEWHERE_ID = "a2a2a2a2-a2a2-4a2a-8a2a-a2a2a2a2a2a2";
 export const OTHER_NAMED_ID = "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3";
 /** A folder with one session, run with `claude --continue` (only the CLI registry tells which session) */
 export const CONT_ID = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+/** Saved as preset through the UI-style invocation (button click: element + selection, no label) */
+export const UI_ID = "c6c6c6c6-c6c6-4c6c-8c6c-c6c6c6c6c6c6";
+/** Same title as UI_ID → its preset must get "(2)" */
+export const UI2_ID = "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7";
 /** Not startable → must never be shown */
 export const NOT_STARTABLE: Record<string, string> = {
   empty: "b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1",
@@ -103,6 +107,8 @@ async function main(): Promise<void> {
   const contDir = path.join(sandbox, "continue-project");
   fs.mkdirSync(contDir, { recursive: true });
   seedSession(claudeDir, contDir, CONT_ID, "continued-agent", undefined, false);
+  seedSession(claudeDir, otherDir, UI_ID, "ui-preset-agent", undefined, false);
+  seedSession(claudeDir, otherDir, UI2_ID, "ui-preset-agent", undefined, false);
 
   // Central (user) settings: read both config dirs
   fs.mkdirSync(path.join(userData, "User"), { recursive: true });
@@ -187,6 +193,8 @@ async function main(): Promise<void> {
           TSR_OTHER_NAMED_ID: OTHER_NAMED_ID,
           TSR_CONT_DIR: contDir,
           TSR_CONT_ID: CONT_ID,
+          TSR_UI_ID: UI_ID,
+          TSR_UI2_ID: UI2_ID,
           TSR_NOT_STARTABLE: JSON.stringify(Object.values(NOT_STARTABLE)),
         },
       });

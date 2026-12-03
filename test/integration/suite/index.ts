@@ -45,6 +45,8 @@ const OTHER_NAMED_ID = env("TSR_OTHER_NAMED_ID");
 const NOT_STARTABLE = JSON.parse(env("TSR_NOT_STARTABLE")) as string[];
 const CONT_DIR = env("TSR_CONT_DIR");
 const CONT_ID = env("TSR_CONT_ID");
+const UI_ID = env("TSR_UI_ID");
+const UI2_ID = env("TSR_UI2_ID");
 
 const readLog = (): FakeRecord[] =>
   fs.existsSync(LOG)
@@ -331,6 +333,31 @@ if (PHASE === "1") {
     assert.equal(readLog().length, before, "nothing was started");
     const after = (await allProjectItems()).find((i) => i.session?.sessionId === ELSEWHERE_ID);
     assert.equal(after?.presetLabel, "elsewhere preset");
+  });
+
+  test("Save as Preset like the UI button (element + selection, no label): saved IMMEDIATELY, no input box", async () => {
+    const presetsOf = (): { sessionId?: string; label: string }[] =>
+      vscode.workspace.getConfiguration("claudeResurrect").get<{ sessionId?: string; label: string }[]>("sessionPresets", []);
+    const items = await allProjectItems();
+    for (const sid of [UI_ID, UI2_ID]) {
+      const item = items.find((i) => i.session?.sessionId === sid);
+      assert.ok(item, `session ${sid.slice(0, 8)} offered`);
+      const node = { type: "item", item };
+      // must complete on its own — nothing to confirm in the top search field anymore
+      await Promise.race([
+        vscode.commands.executeCommand("claudeResurrect.view.saveAsPreset", node, [node]),
+        sleep(5000).then(() => { throw new Error("saveAsPreset waited for input"); }),
+      ]);
+    }
+    assert.equal(presetsOf().find((p) => p.sessionId === UI_ID)?.label, "ui-preset-agent");
+    assert.equal(presetsOf().find((p) => p.sessionId === UI2_ID)?.label, "ui-preset-agent (2)", "name collision numbered");
+  });
+
+  test("Rename Preset (the notification's Rename button / Presets context menu)", async () => {
+    await vscode.commands.executeCommand("claudeResurrect.renamePreset", UI2_ID, "second ui agent");
+    const presets = vscode.workspace.getConfiguration("claudeResurrect").get<{ sessionId?: string; label: string }[]>("sessionPresets", []);
+    assert.equal(presets.find((p) => p.sessionId === UI2_ID)?.label, "second ui agent");
+    await waitForTreeItem("renamed preset in sidebar", "presets", (i) => i.label === "second ui agent");
   });
 
   test("Save as Preset: a launched Live session gets a preset; saving again does not duplicate", async () => {
