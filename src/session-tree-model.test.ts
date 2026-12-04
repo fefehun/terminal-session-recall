@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSessionTree, originTag, type TreeInputs } from "./session-tree-model";
+import { buildSessionTree, itemsNeedingUser, originTag, type TreeInputs } from "./session-tree-model";
 import type { SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
 
@@ -241,5 +241,29 @@ describe("preset link on Resumable / Completed / All projects", () => {
     const all = group(t, "all").projects![0].items;
     expect(all.find((i) => i.session?.sessionId === id(5))?.presetLabel).toBe("P5");
     expect(all.find((i) => i.session?.sessionId === id(6))?.presetLabel).toBeUndefined();
+  });
+
+  it("activity: live and untracked items show working / waits for you; stale items none", () => {
+    const acts: Record<string, { status: "busy" | "waiting" | "idle" }> = {
+      [id(1)]: { status: "busy" }, [id(2)]: { status: "waiting" }, [id(3)]: { status: "idle" },
+    };
+    const t = buildSessionTree(inputs({
+      mappings: [
+        m({ terminalName: "A", sessionId: id(1) }),
+        m({ terminalName: "B", sessionId: id(2) }),
+        m({ terminalName: "C", sessionId: id(3) }), // no terminal → stale, activity hidden
+        m({ terminalName: "D", sessionId: id(4) }), // unknown activity
+      ],
+      openTerminalNames: new Set(["A", "B", "D", "U"]),
+      untrackedTerminals: [{ name: "U", pid: 7, claudeRunning: true, activity: { status: "waiting", waitingFor: "input needed" } }],
+      activityOf: (sid) => acts[sid],
+    }));
+    const live = group(t, "live").items;
+    expect(live.map((i) => i.activity?.status)).toEqual(["busy", "waiting", undefined, undefined]);
+    expect(live[0].description.startsWith("working · ")).toBe(true);
+    expect(live[1].description.startsWith("needs you · ")).toBe(true);
+    expect(live[0].tooltip).toContain("Activity: `working`");
+    expect(group(t, "untracked").items[0].description).toBe("needs you: input needed · claude running · adopt?");
+    expect(itemsNeedingUser(t).map((i) => i.label)).toEqual(["B", "U"]);
   });
 });

@@ -1,5 +1,5 @@
 /** claude-dir.ts against a REAL (temporary) filesystem — no fs mocks. */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as os from "node:os";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -404,10 +404,33 @@ describe("session registry (<config>/sessions/<pid>.json)", () => {
     fs.symlinkSync(sessions, path.join(alter, "sessions"));
     setClaudeConfigDirs([h.dir, alter]);
     try {
-      expect(readSessionRegistry()).toEqual([{ pid: 123, sessionId: A, cwd: "/w", name: "n", procStart: "555" }]);
+      expect(readSessionRegistry()).toEqual([{ pid: 123, sessionId: A, cwd: "/w", name: "n", procStart: "555", status: "busy" }]);
     } finally {
       setClaudeConfigDirs([]);
     }
     expect(parseSessionRegistryRecord(JSON.stringify({ pid: 5, sessionId: A, procStart: 77 }))?.procStart).toBe("77");
+    // waitingFor only with status "waiting"; bad statusUpdatedAt dropped
+    expect(parseSessionRegistryRecord(JSON.stringify({ pid: 5, sessionId: A, status: "idle", waitingFor: "x", statusUpdatedAt: "1" })))
+      .toEqual({ pid: 5, sessionId: A, status: "idle" });
+  });
+
+  it("watchSessionRegistry fires when a registry file is written; dispose stops it", async () => {
+    const { watchSessionRegistry, setClaudeConfigDirs } = await import("../../src/claude-dir");
+    const sessions = path.join(h.dir, "sessions");
+    fs.mkdirSync(sessions);
+    setClaudeConfigDirs([h.dir]);
+    let calls = 0;
+    const stop = watchSessionRegistry(() => calls++);
+    try {
+      fs.writeFileSync(path.join(sessions, "321.json"), JSON.stringify({ pid: 321, sessionId: A, status: "busy" }));
+      await vi.waitFor(() => expect(calls).toBeGreaterThan(0), { timeout: 2000 });
+    } finally {
+      stop();
+      setClaudeConfigDirs([]);
+    }
+    const before = calls;
+    fs.writeFileSync(path.join(sessions, "322.json"), "{}");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(calls).toBe(before);
   });
 });

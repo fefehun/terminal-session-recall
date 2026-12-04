@@ -80,6 +80,27 @@ describe.each(versions)("Claude CLI format contract (%s)", (version) => {
   });
 });
 
+// cli-compatibility #6d: registry status (CLI 2.1.336) — what the session is doing
+describe("process registry status contract (CLI 2.1.336)", () => {
+  const dir = path.join(FIXTURES, "registry-cli-2.1.336");
+  const rec = (pid: number) => parseSessionRegistryRecord(fs.readFileSync(path.join(dir, `${pid}.json`), "utf-8"));
+
+  it("status is one of busy / waiting / idle / shell; waitingFor and statusUpdatedAt are read", () => {
+    expect(rec(1001)).toMatchObject({ status: "busy", statusUpdatedAt: 1796397519683 });
+    expect(rec(1001)?.waitingFor).toBeUndefined();
+    expect(rec(1002)).toMatchObject({ status: "waiting", waitingFor: "input needed" });
+    expect(rec(1003)?.status).toBe("idle");
+    expect(rec(1004)?.status).toBe("shell");
+  });
+
+  it("an unknown status value is dropped (the record itself stays usable)", () => {
+    const text = fs.readFileSync(path.join(dir, "1001.json"), "utf-8").replace('"busy"', '"thinking"');
+    const r = parseSessionRegistryRecord(text);
+    expect(r?.sessionId).toBe("33333333-3333-4333-8333-333333333333");
+    expect(r?.status).toBeUndefined();
+  });
+});
+
 describe("project directory slug", () => {
   // CLI: path.replace(/[^a-zA-Z0-9]/g, "-") — verified on 2.1.334
   it("matches the CLI naming scheme", () => {

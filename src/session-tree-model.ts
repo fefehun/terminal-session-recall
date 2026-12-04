@@ -5,6 +5,7 @@
 import type { SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
 import { formatAge, formatSize } from "./format";
+import { activityDetail, activityLabel, needsUser, type SessionActivity } from "./session-activity";
 
 export type GroupId = "live" | "untracked" | "resumable" | "completed" | "presets" | "all";
 
@@ -27,6 +28,8 @@ export interface TreeItemModel {
   readonly terminalPid?: number;
   /** live/stale: label of the preset saved for this session (undefined = none → "Save as Preset") */
   readonly presetLabel?: string;
+  /** live / untracked: what the running claude is doing (CLI registry); undefined = unknown */
+  readonly activity?: SessionActivity;
   /** available / adoptable ("All projects"): the session and its working directory */
   readonly session?: { readonly sessionId: string; readonly cwd: string; readonly label: string };
 }
@@ -68,6 +71,8 @@ export interface UntrackedTerminal {
   readonly pid?: number;
   /** true/false if known (Linux /proc), undefined if unknown */
   readonly claudeRunning: boolean | undefined;
+  /** what the claude in this terminal is doing (CLI registry) */
+  readonly activity?: SessionActivity;
 }
 
 export interface TreeInputs {
@@ -100,6 +105,8 @@ export interface TreeInputs {
   /** Still scanning (label hint) */
   readonly allScanning?: boolean;
   readonly homeDir?: string;
+  /** What a running session is doing (CLI registry, verified process); undefined = unknown */
+  readonly activityOf?: (sessionId: string) => SessionActivity | undefined;
 }
 
 const short = (id: string): string => id.slice(0, 8);
@@ -131,11 +138,13 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
       const preset = input.presets.find((p) => p.sessionId === m.sessionId);
       const tag = originTag(m);
       const user = m.launch?.userName ? `[${m.launch.userName}]` : "";
+      const activity = hasTerminal ? input.activityOf?.(m.sessionId) : undefined;
       return {
         id: `live:${m.sessionId}`,
         kind: hasTerminal ? "live" : "stale",
         label: m.terminalName,
         description: [
+          activity ? activityLabel(activity) : "",
           tag, user, short(m.sessionId),
           input.isOutsideWorkspace?.(m) ? "outside workspace" : "",
           hasTerminal ? "" : "no terminal",
@@ -148,8 +157,10 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
           ["Args", m.launch?.extraArgs?.join(" ")],
           ["Preset", preset ? preset.label : "none — use Save as Preset"],
           ["Status", hasTerminal ? "running" : "terminal not found (stale — use Reset Stale Sessions)"],
+          ["Activity", activity ? activityDetail(activity, input.now) : undefined],
         ]),
         mapping: m,
+        ...(activity ? { activity } : {}),
         ...(preset ? { presetLabel: preset.label } : {}),
       };
     });
@@ -159,11 +170,15 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
     id: `untracked:${t.pid ?? `i${i}`}:${t.name}`,
     kind: "untracked",
     label: t.name,
-    description: t.claudeRunning === true ? "claude running · adopt?" : t.claudeRunning === false ? "no claude detected" : "",
+    description: t.claudeRunning === true
+      ? [t.activity ? activityLabel(t.activity) : "", "claude running · adopt?"].filter(Boolean).join(" · ")
+      : t.claudeRunning === false ? "no claude detected" : "",
     tooltip: sessionTooltip(t.name, [
       ["Terminal", t.name],
       ["Claude", t.claudeRunning === undefined ? "unknown (process detection is Linux-only)" : t.claudeRunning ? "running" : "not detected"],
+      ["Activity", t.activity ? activityDetail(t.activity, input.now) : undefined],
     ]),
+    ...(t.activity ? { activity: t.activity } : {}),
     terminalName: t.name,
     ...(t.pid !== undefined ? { terminalPid: t.pid } : {}),
   }));
@@ -259,6 +274,14 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
     { id: "presets", label: `Presets (${presets.length})`, items: presets },
     ...(input.allSessions ? [buildAllProjects(input)] : []),
   ];
+}
+
+/** Live / untracked items whose claude waits for the user (answer, permission, next prompt) */
+export function itemsNeedingUser(tree: readonly GroupModel[]): TreeItemModel[] {
+  return tree
+    .filter((g) => g.id === "live" || g.id === "untracked")
+    .flatMap((g) => g.items)
+    .filter((i) => needsUser(i.activity));
 }
 
 /** "All projects": startable sessions grouped by working directory, newest project first */

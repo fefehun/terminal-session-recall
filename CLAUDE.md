@@ -62,6 +62,7 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
 | `adopt-plan.ts` | adopt: melyik munkamenet fut a terminálban (név/ID/kérdés/foglalt) — tiszta | ✅ |
 | `restore-plan.ts` | indításkori döntés: bind (azonos shell-PID) / skip / restore — tiszta | ✅ |
 | `session-order.ts` | Live sorrend: megnyitási sorrend / kézi (drag & drop), restore sorrend — tiszta | ✅ |
+| `session-activity.ts` | futó munkamenet állapota (dolgozik / vár rád) a nyilvántartás `status` mezőjéből — tiszta | ✅ |
 | `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
 | `normalize-path.ts` | útvonal-normalizálás, `isSameOrSubPath` | ✅ |
 

@@ -98,6 +98,7 @@ vi.mock("./claude-dir", () => ({
   discoverSessions: vi.fn(() => []),
   lookupSessionFileSize: vi.fn(() => 0),
   setClaudeConfigDirs: vi.fn(),
+  watchSessionRegistry: vi.fn(() => () => undefined),
 }));
 
 describe("activate", () => {
@@ -154,6 +155,7 @@ describe("activate", () => {
     vi.mock("./claude-dir", () => ({
       discoverSessions: vi.fn(() => []),
       setClaudeConfigDirs: vi.fn(),
+      watchSessionRegistry: vi.fn(() => () => undefined),
     }));
     const { activate } = await import("./extension");
 
@@ -179,6 +181,7 @@ describe("activate", () => {
     vi.mock("./claude-dir", () => ({
       discoverSessions: vi.fn(() => []),
       setClaudeConfigDirs: vi.fn(),
+      watchSessionRegistry: vi.fn(() => () => undefined),
     }));
     const { activate } = await import("./extension");
 

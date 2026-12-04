@@ -2,7 +2,7 @@
   "name": "terminal-session-recall",
   "displayName": "Terminal Session Recall (fefehun)",
   "description": "Automatically resume Claude Code CLI sessions after VSCode restart",
-  "version": "2.5.2",
+  "version": "2.6.0",
   "publisher": "fefehun",
   "license": "MIT",
   "icon": "art/icon.png",

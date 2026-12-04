@@ -102,6 +102,10 @@ for (const claudeDir of claudeDirs) {
   if (regFiles.length === 0) {
     warn("no registry file (no claude running from this config dir, or the CLI stopped writing it)");
   } else {
+    // cli-compatibility #6d: status values (session-activity.ts ACTIVITY_STATUSES)
+    const knownStatus = ["busy", "shell", "idle", "waiting"];
+    const statusCounts = {};
+    let unknownStatus = 0;
     let valid = 0, live = 0, startMatch = 0;
     for (const f of regFiles) {
       try {
@@ -109,6 +113,10 @@ for (const claudeDir of claudeDirs) {
         if (Number.isInteger(d.pid) && `${d.pid}.json` === f && uuid.test(d.sessionId ?? "") &&
             typeof d.cwd === "string" && /^\d+$/.test(String(d.procStart ?? ""))) valid++;
         else continue;
+        if (d.status !== undefined) {
+          if (knownStatus.includes(d.status)) statusCounts[d.status] = (statusCounts[d.status] ?? 0) + 1;
+          else unknownStatus++;
+        }
         const statPath = `/proc/${d.pid}/stat`;
         if (process.platform === "linux" && fs.existsSync(statPath)) {
           live++;
@@ -120,6 +128,10 @@ for (const claudeDir of claudeDirs) {
     }
     valid > 0 ? ok(`${valid}/${regFiles.length} records have pid (= file name), sessionId, cwd, procStart`)
               : bad("no registry record has the expected fields");
+    const seen = Object.entries(statusCounts).map(([k, v]) => `${k} ${v}`).join(", ");
+    if (unknownStatus > 0) bad(`${unknownStatus} record(s) with an unknown status value (expected ${knownStatus.join("/")})`);
+    else if (seen) ok(`status values known (${seen})`);
+    else warn("no status field seen (activity display shows nothing)");
     if (live > 0) {
       startMatch > 0 ? ok(`procStart = /proc/<pid>/stat field 22 for ${startMatch}/${live} live process(es)`)
                      : bad("procStart does not match /proc/<pid>/stat field 22 for any live process");

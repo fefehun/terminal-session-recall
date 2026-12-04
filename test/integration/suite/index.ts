@@ -193,7 +193,9 @@ if (PHASE === "1") {
   test("sidebar: view opens; Live shows the preset session, Presets marks it running", async () => {
     await vscode.commands.executeCommand("workbench.view.extension.tsRecall");
     const live = await waitForTreeItem("preset in Live", "live", (i) => i.label === "API preset");
-    assert.match(live.description, /^preset · /);
+    // 2.6.0: activity from the CLI registry (the fake claude writes status "busy") comes first
+    assert.match(live.description, /^working · preset · /, "activity (working) + origin");
+    assert.strictEqual(live.activity?.status, "busy");
     const preset = await waitForTreeItem("preset in Presets", "presets", (i) => i.label === "API preset");
     assert.match(preset.description, /running/);
     assert.ok(treeItem("presets", (i) => i.label === "Quick exit"));
@@ -218,7 +220,7 @@ if (PHASE === "1") {
         .get<{ sessionId?: string }[]>("sessionPresets", []).some((p) => p.sessionId === ADOPT_ID));
     assert.ok(presets.length >= 1);
     const live = await waitForTreeItem("adopted in Live", "live", (i) => i.label === "manual claude");
-    assert.match(live.description, /^adopted · /);
+    assert.match(live.description, /^working · adopted · /);
     // regression 2.1.0: pidCreatedAt must be the shell's REAL start time, not the adopt moment
     const adopted = mapping(ADOPT_ID)!;
     assert.ok(adopted.pid, "pid recorded");
@@ -388,7 +390,7 @@ if (PHASE === "1") {
     assert.equal(presetsOf().find((p) => p.sessionId === sid)?.cwd, WORKSPACE);
     const after = await waitForTreeItem("Live item linked to preset", "live",
       (i) => i.mapping?.sessionId === sid && i.presetLabel === "renamed preset");
-    assert.match(after.description, /^preset · /, "origin is now preset");
+    assert.match(after.description, /^working · preset · /, "origin is now preset");
     const count = presetsOf().length;
     await vscode.commands.executeCommand("claudeResurrect.view.saveAsPreset", { type: "item", item: after }, "duplicate");
     await sleep(800);

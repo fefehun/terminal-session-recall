@@ -3,6 +3,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import type { HistoryEntry } from "./types";
 import { normalizePath, isSameOrSubPath } from "./normalize-path";
+import { parseActivityStatus, type ActivityStatus } from "./session-activity";
 
 /**
  * Resolve the Claude config directory: $CLAUDE_CONFIG_DIR (also honoured by the CLI), else ~/.claude.
@@ -733,7 +734,7 @@ export function readSessionDisplayInfoByFile(file: string): SessionDisplayInfo {
 
 // --- Registry of running CLI processes: <config>/sessions/<pid>.json ---------------------------------
 // Written by the Claude CLI for every running process (verified on 2.1.334): pid, sessionId, cwd, name,
-// procStart (= starttime from /proc/<pid>/stat), status. Identifies sessions started with --continue,
+// procStart (= starttime from /proc/<pid>/stat), status (+ waitingFor, statusUpdatedAt; 2.1.336). Identifies sessions started with --continue,
 // plain `claude` or the interactive --resume picker, where argv has no session id.
 
 export interface SessionRegistryRecord {
@@ -743,12 +744,22 @@ export interface SessionRegistryRecord {
   readonly name?: string;
   /** starttime ticks of the process (to detect stale files / reused PIDs) */
   readonly procStart?: string;
+  /** busy / waiting / idle / shell (see session-activity.ts); unknown values are dropped */
+  readonly status?: ActivityStatus;
+  /** waiting: what the dialog waits for (e.g. "input needed") */
+  readonly waitingFor?: string;
+  /** ms epoch of the last status change */
+  readonly statusUpdatedAt?: number;
 }
 
 /** Pure parser (exported for tests) */
 export function parseSessionRegistryRecord(text: string): SessionRegistryRecord | undefined {
   try {
-    const d = JSON.parse(text) as { pid?: unknown; sessionId?: unknown; cwd?: unknown; name?: unknown; procStart?: unknown };
+    const d = JSON.parse(text) as {
+      pid?: unknown; sessionId?: unknown; cwd?: unknown; name?: unknown; procStart?: unknown;
+      status?: unknown; waitingFor?: unknown; statusUpdatedAt?: unknown;
+    };
+    const status = parseActivityStatus(d.status);
     if (typeof d.pid !== "number" || !Number.isInteger(d.pid) || d.pid <= 0) return undefined;
     if (typeof d.sessionId !== "string" || !isValidSessionId(d.sessionId)) return undefined;
     return {
@@ -757,21 +768,56 @@ export function parseSessionRegistryRecord(text: string): SessionRegistryRecord 
       ...(typeof d.cwd === "string" ? { cwd: d.cwd } : {}),
       ...(typeof d.name === "string" ? { name: d.name } : {}),
       ...(typeof d.procStart === "string" || typeof d.procStart === "number" ? { procStart: String(d.procStart) } : {}),
+      ...(status ? { status } : {}),
+      ...(status === "waiting" && typeof d.waitingFor === "string" && d.waitingFor.trim()
+        ? { waitingFor: d.waitingFor.trim().slice(0, 80) } : {}),
+      ...(typeof d.statusUpdatedAt === "number" && Number.isFinite(d.statusUpdatedAt) && d.statusUpdatedAt > 0
+        ? { statusUpdatedAt: d.statusUpdatedAt } : {}),
     };
   } catch {
     return undefined;
   }
 }
 
-/** All registry records of every configured config dir (a shared/symlinked sessions dir is read once). */
-export function readSessionRegistry(): SessionRegistryRecord[] {
+/** Existing registry dirs of every configured config dir, deduplicated by real path (symlinks shared). */
+function registryDirs(): string[] {
   const seen = new Set<string>();
-  const out: SessionRegistryRecord[] = [];
+  const out: string[] = [];
   for (const dir of getClaudeDirs()) {
     const sessionsDir = path.join(dir, "sessions");
     const real = realpathOrUndefined(sessionsDir);
     if (!real || seen.has(real)) continue;
     seen.add(real);
+    out.push(sessionsDir);
+  }
+  return out;
+}
+
+/**
+ * Calls `onChange` when a registry file is written (status changes). Watches the registry dirs that exist now;
+ * returns a dispose function. Watch errors are ignored (the caller also refreshes periodically).
+ */
+export function watchSessionRegistry(onChange: () => void): () => void {
+  const watchers: fs.FSWatcher[] = [];
+  for (const dir of registryDirs()) {
+    try {
+      // any event: the CLI may write via a temp file + rename (the caller debounces)
+      const w = fs.watch(dir, { persistent: false }, () => onChange());
+      w.on("error", () => w.close());
+      watchers.push(w);
+    } catch {
+      // not watchable (e.g. permissions) → periodic refresh only
+    }
+  }
+  return () => {
+    for (const w of watchers) w.close();
+  };
+}
+
+/** All registry records of every configured config dir (a shared/symlinked sessions dir is read once). */
+export function readSessionRegistry(): SessionRegistryRecord[] {
+  const out: SessionRegistryRecord[] = [];
+  for (const sessionsDir of registryDirs()) {
     let entries: string[];
     try {
       entries = fs.readdirSync(sessionsDir);

@@ -105,9 +105,9 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
     const N1 = "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1";
     const r = identifyRunningSessions(
       [
-        { pid: 600, sessionId: C1, procStart: "7777" }, // --continue identified via registry
-        { pid: 800, sessionId: STALE, procStart: "1" }, // PID reused → ignored
-        { pid: 999, sessionId: STALE }, // process gone → ignored
+        { pid: 600, sessionId: C1, procStart: "7777", status: "waiting", waitingFor: "input needed", statusUpdatedAt: 5 }, // --continue identified via registry
+        { pid: 800, sessionId: STALE, procStart: "1", status: "busy" }, // PID reused → ignored (no activity either)
+        { pid: 999, sessionId: STALE, status: "idle" }, // process gone → ignored (stale file says "idle")
       ],
       (cwd, name) => (cwd === "/work/n" && name === "my-agent" ? N1 : undefined),
       root,
@@ -115,6 +115,8 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
     expect(Object.fromEntries(r.byPid)).toEqual({ 300: ID, 600: C1, 700: N1 });
     expect(r.unidentified.map((p) => p.pid)).toEqual([800]);
     expect(r.bySession.get(ID)).toEqual([300]);
+    // activity only from verified registry records
+    expect(Object.fromEntries(r.activityBySession)).toEqual({ [C1]: { status: "waiting", waitingFor: "input needed", since: 5 } });
   });
 
   it("findRunningClaudeSessionIds lists session ids of claude processes only (argv ids)", () => {

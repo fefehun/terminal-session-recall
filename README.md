@@ -11,7 +11,7 @@
 
 ## Features
 
-- **Sessions sidebar** (own Activity Bar icon, badge = live count) with groups:
+- **Sessions sidebar** (own Activity Bar icon, badge = sessions waiting for you, else the live count) with groups:
   - **Live** — running tracked sessions, marked `launched` / `preset` / `adopted`, `[user]`; stale entries flagged;
     **Save as Preset** for sessions that have no preset yet (presets are only created by Adopt, Manage Presets or this button)
   - **Untracked terminals** — open terminals the extension does not track (Linux: shows whether `claude` runs inside) → **Adopt**
@@ -20,13 +20,16 @@
   - **All projects** — every startable session of every project (all `claudeConfigDirs`), grouped by folder →
     **Resume**, or **Adopt** if it already runs in an untracked terminal; sessions running elsewhere are hidden.
     Only sessions that can actually be resumed are shown (anywhere in the view)
+- **Working or waiting for you** — every running session in Live / Untracked terminals shows what its `claude` is
+  doing, from the CLI's own process registry (`status`): ⏳ `working`, 🔔 `needs you: <reason>` (permission / question
+  dialog), 🔔 `your turn` (finished); tooltip: since when. Updates when the CLI writes the registry (+ every 5 s)
 - **Running sessions are identified exactly** through the Claude CLI's process registry (`<config>/sessions/<pid>.json`),
   also for `claude --continue` / plain `claude`; **Save as Preset** works on any startable session, without starting it
   - title bar: New Session, Manage Presets, Refresh; `…`: Adopt, Show Menu, Dump State, Reset Live Order
 - **Live order** — follows the terminal opening order; drag & drop in the Live group for a custom order
   (Reset Live Order to go back). Auto-restore recreates terminals in that order, so after a restart the
   terminal panel matches. Dragging tabs *in the terminal panel* is invisible to extensions (VS Code API limit).
-- **Status bar** — live session count; tooltip lists the live sessions
+- **Status bar** — live session count and how many wait for you (`3 live · 🔔 2 waiting`); tooltip lists them
 - **Session menu** (QuickPick) — new session, continue last, resume interrupted / completed sessions,
   sessions started outside the extension (from `~/.claude/history.jsonl`), reset stale entries
 - **Auto-restore** — interrupted sessions are resumed when VS Code restarts (age and count limited)
@@ -113,6 +116,9 @@ Tests never touch your real `~/.claude`, your running VS Code or a real `claude`
   new terminal is opened next to the revived, empty one).
 - Terminals started by versions before 2.5.2 were not persistent: a Reload Window lost their tabs while `claude`
   kept running unseen. Such processes cannot be re-attached — stop them, then resume the sessions.
+- Activity (working / waiting) is shown only for sessions whose `claude` process is verified alive (Linux, `/proc`) and
+  only as precise as the CLI's registry; it follows the session id, so after `/clear` in the same terminal the
+  tracked session may show no activity.
 - The terminal panel's tab order cannot be read or changed by extensions; the Live order follows the opening
   order or your drag & drop order in the sidebar (`npm run experiment:terminal-order` documents this).
 
@@ -125,6 +131,9 @@ Read-only access to `~/.claude/` (or every dir in `claudeResurrect.claudeConfigD
 - **Session JSONL files** — size/mtime via `stat()`, and the content is **parsed locally** to extract
   the custom title (`/title`), the first user prompt, and (for adopt) the permission mode.
   Nothing else from the conversation is used or stored.
+
+- **`sessions/<pid>.json`** (process registry) — pid, session ID, cwd, name, process start time, status
+  (`busy` / `waiting` + reason / `idle` / `shell`) and when it changed; the directory is watched for changes.
 
 Additionally (adopt, Linux): `/proc/<pid>/{cmdline,cwd,status,task/*/children}` of processes below
 the selected terminal, and `/etc/passwd` to resolve a foreign user ID.

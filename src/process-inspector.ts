@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isValidSessionId } from "./claude-dir";
+import type { ActivityStatus, SessionActivity } from "./session-activity";
 
 /**
  * Linux procfs inspection of a terminal's process tree to find a running Claude CLI.
@@ -265,26 +266,49 @@ export interface RegistryEntry {
   readonly pid: number;
   readonly sessionId: string;
   readonly procStart?: string;
+  readonly status?: ActivityStatus;
+  readonly waitingFor?: string;
+  readonly statusUpdatedAt?: number;
 }
 
 /**
  * pid → sessionId for every running Claude process: first from the CLI's own registry
  * (process alive, is claude, procStart matches), else from argv (id, or name resolved by `resolveName`).
  * Linux only (procfs); elsewhere only what argv-free registry entries can tell is skipped.
+ * `activityBySession`: status of the session, only from a registry record verified against a live claude process
+ * (a dead process leaves its file behind with a stale "idle").
  */
 export function identifyRunningSessions(
   registry: readonly RegistryEntry[],
   resolveName: (cwd: string, name: string) => string | undefined,
   procRoot = "/proc",
-): { bySession: Map<string, number[]>; byPid: Map<number, string>; unidentified: ClaudeProcess[] } {
+): {
+  bySession: Map<string, number[]>;
+  byPid: Map<number, string>;
+  unidentified: ClaudeProcess[];
+  activityBySession: Map<string, SessionActivity>;
+} {
   const procs = listClaudeProcesses(procRoot) ?? [];
   const regByPid = new Map(registry.map((r) => [r.pid, r]));
   const byPid = new Map<number, string>();
   const unidentified: ClaudeProcess[] = [];
+  const activityBySession = new Map<string, SessionActivity>();
   for (const p of procs) {
     const reg = regByPid.get(p.pid);
     let id: string | undefined;
-    if (reg && (reg.procStart === undefined || reg.procStart === procStartTicks(p.pid, procRoot))) id = reg.sessionId;
+    if (reg && (reg.procStart === undefined || reg.procStart === procStartTicks(p.pid, procRoot))) {
+      id = reg.sessionId;
+      if (reg.status) {
+        const a: SessionActivity = {
+          status: reg.status,
+          ...(reg.waitingFor ? { waitingFor: reg.waitingFor } : {}),
+          ...(reg.statusUpdatedAt ? { since: reg.statusUpdatedAt } : {}),
+        };
+        // same session in two processes: the most recently changed status wins
+        const prev = activityBySession.get(id);
+        if (!prev || (a.since ?? 0) > (prev.since ?? 0)) activityBySession.set(id, a);
+      }
+    }
     if (!id && p.launch.kind === "id") id = p.launch.sessionId;
     if (!id && p.launch.kind === "name") id = resolveName(p.cwd, p.launch.name);
     if (id) byPid.set(p.pid, id);
@@ -292,5 +316,5 @@ export function identifyRunningSessions(
   }
   const bySession = new Map<string, number[]>();
   for (const [pid, id] of byPid) bySession.set(id, [...(bySession.get(id) ?? []), pid]);
-  return { bySession, byPid, unidentified };
+  return { bySession, byPid, unidentified, activityBySession };
 }

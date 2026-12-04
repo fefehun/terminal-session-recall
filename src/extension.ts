@@ -14,6 +14,7 @@ import {
   listProjectSessions,
   readSessionDisplayInfoByFile,
   readSessionRegistry,
+  watchSessionRegistry,
   setClaudeConfigDirs,
   toStartable,
   type StartableSession,
@@ -35,7 +36,8 @@ import {
 } from "./preset-utils";
 import { formatAge, formatSize } from "./format";
 import { SessionTreeProvider, type SessionNode } from "./session-tree";
-import type { AllSessionInput, GroupModel, TreeInputs } from "./session-tree-model";
+import { itemsNeedingUser, type AllSessionInput, type GroupModel, type TreeInputs, type TreeItemModel } from "./session-tree-model";
+import { activityLabel, type SessionActivity } from "./session-activity";
 import { applyDrop, nextSavedOrder, orderLive, sortForRestore, type LiveOrder } from "./session-order";
 import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
@@ -134,6 +136,8 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     readonly byPid: Map<number, string>;
     /** dirs where a claude runs whose session could not be identified at all */
     readonly unknownCwds: Set<string>;
+    /** session id → what it is doing (CLI registry, verified process) */
+    readonly activity: Map<string, SessionActivity>;
   }
   const warnedDuplicates = new Set<string>();
   const runningInfo = (): RunningInfo => {
@@ -148,9 +152,12 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       runningIds: new Set(r.bySession.keys()),
       byPid: r.byPid,
       unknownCwds: new Set(r.unidentified.map((p) => normalizePath(p.cwd))),
+      activity: r.activityBySession,
     };
   };
-  let lastRunning: RunningInfo = { runningIds: new Set(), byPid: new Map(), unknownCwds: new Set() };
+  /** live / untracked items whose claude waits for the user (from the last tree build) */
+  let waitingItems: TreeItemModel[] = [];
+  let lastRunning: RunningInfo = { runningIds: new Set(), byPid: new Map(), unknownCwds: new Set(), activity: new Map() };
 
   // --- Sidebar: Sessions view ---
   const displayCache = new Map<string, string>();
@@ -175,7 +182,9 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
           if (id) adoptIn.set(id, { terminalName: t.name, ...(pid ? { pid } : {}) });
         }
         const claudeRunning = process.platform === "linux" && pid ? info !== undefined : undefined;
-        return { name: t.name, claudeRunning, ...(pid ? { pid } : {}) };
+        const runningId = info ? lastRunning.byPid.get(info.pid) : undefined;
+        const activity = runningId ? lastRunning.activity.get(runningId) : undefined;
+        return { name: t.name, claudeRunning, ...(pid ? { pid } : {}), ...(activity ? { activity } : {}) };
       }),
     );
 
@@ -226,6 +235,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       allSessions: allSessions ?? [],
       allScanning: allStartable === undefined || allScanning,
       homeDir: os.homedir(),
+      activityOf: (id) => lastRunning.activity.get(id),
     };
   };
   const tree = new SessionTreeProvider(buildTreeInputs, reorderLive);
@@ -247,8 +257,14 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     treeView,
     { dispose: unsubscribeStore },
     tree.onDidBuild((groups) => {
+      // badge = how many sessions wait for you (answer, permission, next prompt); else the live count
       const live = groups.find((g) => g.id === "live")?.items.filter((i) => i.kind === "live").length ?? 0;
-      treeView.badge = live > 0 ? { value: live, tooltip: `${live} live Claude session(s)` } : undefined;
+      waitingItems = itemsNeedingUser(groups);
+      const waiting = waitingItems.length;
+      treeView.badge = waiting > 0
+        ? { value: waiting, tooltip: `${waiting} Claude session(s) waiting for you` }
+        : live > 0 ? { value: live, tooltip: `${live} live Claude session(s)` } : undefined;
+      renderStatusBar();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("claudeResurrect.claudeConfigDirs")) applyConfigDirs();
@@ -256,6 +272,18 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     }),
     vscode.window.onDidStartTerminalShellExecution(() => tree.refresh()),
     vscode.window.onDidEndTerminalShellExecution(() => tree.refresh()),
+  );
+
+  // --- Activity (working / waits for you): CLI registry writes → refresh; periodic fallback ---
+  let stopRegistryWatch = watchSessionRegistry(() => tree.refresh());
+  const activityPoll = setInterval(() => tree.refresh(), 5000);
+  context.subscriptions.push(
+    { dispose: () => { stopRegistryWatch(); clearInterval(activityPoll); } },
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (!e.affectsConfiguration("claudeResurrect.claudeConfigDirs")) return;
+      stopRegistryWatch();
+      stopRegistryWatch = watchSessionRegistry(() => tree.refresh());
+    }),
   );
 
   // --- Status Bar ---
@@ -269,18 +297,28 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   const updateStatusBar = (): void => {
     syncLiveOrder();
     tree.refresh();
+    renderStatusBar();
+  };
+
+  function renderStatusBar(): void {
     if (!projectPath) {
       statusBar.hide();
       return;
     }
     const tracked = windowMappings();
     const live = tracked.filter((m) => m.status === "active").length;
+    const waiting = waitingItems.length;
 
-    statusBar.text = `$(terminal) TS Recall: ${live} live`;
+    statusBar.text = `$(terminal) TS Recall: ${live} live${waiting > 0 ? ` · $(bell) ${waiting} waiting` : ""}`;
     const tooltip = new vscode.MarkdownString("", true);
-    tooltip.appendMarkdown(`**Terminal Session Recall — ${live} live**\n\n`);
+    tooltip.appendMarkdown(`**Terminal Session Recall — ${live} live${waiting > 0 ? `, ${waiting} waiting for you` : ""}**\n\n`);
+    const esc = (x: string): string => x.replace(/`/g, "'");
+    for (const i of waitingItems) {
+      tooltip.appendMarkdown(`$(bell) \`${esc(i.label)}\` — ${i.activity ? esc(activityLabel(i.activity)) : ""}\n\n`);
+    }
     for (const m of tracked.filter((t) => t.status === "active")) {
-      tooltip.appendMarkdown(`$(terminal) \`${m.terminalName.replace(/`/g, "'")}\` — ${m.sessionId.slice(0, 8)}\n\n`);
+      const a = lastRunning.activity.get(m.sessionId);
+      tooltip.appendMarkdown(`$(terminal) \`${esc(m.terminalName)}\` — ${m.sessionId.slice(0, 8)}${a ? ` · ${esc(activityLabel(a))}` : ""}\n\n`);
     }
     const resumable = tracked.filter((m) => m.status === "inactive").length;
     if (resumable > 0) tooltip.appendMarkdown(`_${resumable} resumable_\n\n`);

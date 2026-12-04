@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import {
   buildSessionTree, type GroupModel, type TreeInputs, type TreeItemModel, type GroupId, type ProjectModel,
 } from "./session-tree-model";
+import type { ActivityStatus } from "./session-activity";
 
 /** Node of the "Sessions" view: a group header or a session/terminal/preset item */
 export type SessionNode =
@@ -20,6 +21,14 @@ const ICONS: Record<TreeItemModel["kind"], vscode.ThemeIcon> = {
   preset: new vscode.ThemeIcon("bookmark"),
   available: new vscode.ThemeIcon("debug-start"),
   adoptable: new vscode.ThemeIcon("link", new vscode.ThemeColor("charts.blue")),
+};
+
+/** Live / untracked items with a known activity: working (spinner) vs. waits for you (bell) */
+const ACTIVITY_ICONS: Record<ActivityStatus, vscode.ThemeIcon> = {
+  busy: new vscode.ThemeIcon("loading~spin", new vscode.ThemeColor("testing.iconPassed")),
+  waiting: new vscode.ThemeIcon("bell-dot", new vscode.ThemeColor("charts.orange")),
+  idle: new vscode.ThemeIcon("bell", new vscode.ThemeColor("charts.blue")),
+  shell: new vscode.ThemeIcon("bell", new vscode.ThemeColor("charts.blue")),
 };
 
 const DND_MIME = "application/vnd.code.tree.claudeResurrect.sessions";
@@ -142,7 +151,7 @@ implements vscode.TreeDataProvider<SessionNode>, vscode.TreeDragAndDropControlle
     ti.id = it.id;
     ti.description = it.description;
     ti.tooltip = new vscode.MarkdownString(it.tooltip);
-    ti.iconPath = ICONS[it.kind];
+    ti.iconPath = it.activity ? ACTIVITY_ICONS[it.activity.status] : ICONS[it.kind];
     // "live" / "stale", plus "+preset" when a preset exists (hides the Save as Preset button)
     // "+preset" when a preset exists for the session (hides the Save as Preset button)
     const presetable = ["live", "stale", "resumable", "completed", "available"].includes(it.kind);

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.6.0 (fefehun)
+
+- Add: **see which session is working and which is waiting for you** — Live and Untracked terminal items show the
+  state of their `claude` from the CLI's process registry (`<config>/sessions/<pid>.json` → `status`):
+  spinner `working`; bell `needs you: <reason>` (permission / question dialog, `waitingFor`); bell `your turn`
+  (finished; `· background task` when a background shell runs). Tooltip: "Activity … · for 12 min"
+- The view badge counts the sessions waiting for you (falls back to the live count); the status bar shows
+  `N live · M waiting` and lists them in its tooltip
+- Updates immediately when the CLI writes the registry (directory watch) and every 5 s; only records verified
+  against a live claude process count (a dead process leaves a stale `idle` file behind)
+- Test: contract fixture `registry-cli-2.1.336` (all four status values, `waitingFor`); `npm run check:cli` checks
+  the status values; verified on CLI 2.1.336
+
 ## 2.5.2 (fefehun)
 
 - Fix: **terminals started by the extension are lost after `Developer: Reload Window`** — they were created with
