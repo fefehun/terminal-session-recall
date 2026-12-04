@@ -32,6 +32,10 @@
 - **Auto-restore** — interrupted sessions are resumed when VS Code restarts (age and count limited)
 - **Smart restore** — a session still running in another window is not restored twice; a session whose
   `claude` exited (even if the terminal stayed open) is marked completed and not restored
+- **Survives Reload Window** — terminals are persistent: `Developer: Reload Window` keeps the tab and the running
+  `claude`; after a full restart a terminal VS Code revives (same name, new idle shell) is reused for the resume
+  instead of opening a second one (Linux)
+- **Never twice** — resuming a session that is already running is refused on every path (sidebar, menu, presets)
 - **Resume dialog handling** — answers the CLI's large-session resume dialog (`summary` / `full` / `ask`)
 - **Custom CLI arguments** — `claudeArgs` for every session, plus per-preset args
 - **Run as another user** — `userName` + `shellWrapper` (e.g. `su` / `sudo`), `[user]` terminal prefix
@@ -105,7 +109,10 @@ Tests never touch your real `~/.claude`, your running VS Code or a real `claude`
 - The extension depends on undocumented Claude CLI file formats — run `npm run check:cli` after CLI updates.
 - WSL2: shell integration may not activate, so commands can arrive before the shell is ready
   (upstream [#77](https://github.com/orangewk/terminal-session-recall/issues/77)).
-- Process-based adopt detection is Linux-only.
+- Process-based adopt detection is Linux-only; so is reusing a revived terminal after a full restart (elsewhere a
+  new terminal is opened next to the revived, empty one).
+- Terminals started by versions before 2.5.2 were not persistent: a Reload Window lost their tabs while `claude`
+  kept running unseen. Such processes cannot be re-attached — stop them, then resume the sessions.
 - The terminal panel's tab order cannot be read or changed by extensions; the Live order follows the opening
   order or your drag & drop order in the sidebar (`npm run experiment:terminal-order` documents this).
 

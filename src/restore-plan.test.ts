@@ -26,8 +26,27 @@ describe("planRestore", () => {
     expect(plan({ active: [m("a", "A", 7)], aliveIds: new Set(["a"]) })[0][1]).toBe("skip");
   });
 
-  it("same-named terminal open → skip", () => {
-    expect(plan({ active: [m("a", "A", 7)], terminals: [{ name: "A", pid: 99 }] })[0][1]).toBe("skip");
+  it("same-named terminal with a different, known shell pid (revived after a full restart) → restore", () => {
+    expect(plan({ active: [m("a", "A", 7)], terminals: [{ name: "A", pid: 99 }] })[0][1]).toBe("restore");
+  });
+
+  it("same-named terminal whose pid is not known yet → skip (no second copy)", () => {
+    expect(plan({ active: [m("a", "A", 7)], terminals: [{ name: "A", pid: undefined }] })[0][1]).toBe("skip");
+  });
+
+  it("regression (reload, 2.5.2): persistent terminal reconnected with the same pid → bind, even among revived ones", () => {
+    expect(plan({
+      active: [m("a", "A", 7), m("b", "B", 8)],
+      terminals: [{ name: "A", pid: 7 }, { name: "B", pid: 80 }],
+    }).map((d) => d[1])).toEqual(["bind", "restore"]);
+  });
+
+  it("revived terminal, but claude for the session runs elsewhere → skip", () => {
+    expect(plan({
+      active: [m("a", "A", 7)],
+      terminals: [{ name: "A", pid: 99 }],
+      runningClaudeIds: new Set(["a"]),
+    })[0][1]).toBe("skip");
   });
 
   it("claude for this session already running (Linux /proc) → skip", () => {

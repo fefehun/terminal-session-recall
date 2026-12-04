@@ -1,11 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import {
   shellEscape,
   buildClaudeCommand,
   wrapCommand,
   prefixedName,
   splitArgs,
+  withCwd,
   DEFAULT_SHELL_WRAPPER,
 } from "./command-builder";
 
@@ -120,6 +124,23 @@ describe("wrapCommand", () => {
   it("is not affected by $& replacement patterns in values", () => {
     const wrapped = wrapCommand({ cmd: "echo $&", cwd: "/x", userName: "bob", shellWrapper: "{cmd}" });
     expect(wrapped).toBe("echo $&");
+  });
+});
+
+describe.runIf(process.platform !== "win32")("withCwd (reused terminal)", () => {
+  it("changes to the directory (even with spaces/quotes) before running the command — real shell", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tsr cwd 'x'-"));
+    try {
+      const out = execFileSync("sh", ["-c", withCwd("pwd -P", dir)], { encoding: "utf-8" }).trim();
+      expect(out).toBe(fs.realpathSync(dir));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not run the command if the directory is missing", () => {
+    expect(() => execFileSync("sh", ["-c", withCwd("echo ran", "/nonexistent/tsr")], { encoding: "utf-8", stdio: "pipe" }))
+      .toThrow();
   });
 });
 

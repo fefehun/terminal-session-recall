@@ -5,6 +5,7 @@ import * as path from "node:path";
 import {
   parseChildPids,
   isClaudeArgv,
+  isIdleShell,
   sessionIdFromArgv,
   parseRealUid,
   userNameFromPasswd,
@@ -82,6 +83,12 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
   it("finds claude grandchild with cwd and session id", () => {
     const info = inspectClaudeProcess(100, root);
     expect(info).toEqual({ pid: 300, cwd: "/work/app", userName: undefined, sessionId: ID, launch: { kind: "id", sessionId: ID } });
+  });
+
+  it("isIdleShell: existing shell without children only", () => {
+    expect(isIdleShell(500, root)).toBe(true); // bash, nothing running
+    expect(isIdleShell(100, root)).toBe(false); // bash → su → claude
+    expect(isIdleShell(4242, root)).toBe(false); // no such process
   });
 
   it("returns undefined when no claude below shell", () => {

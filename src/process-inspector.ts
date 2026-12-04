@@ -122,6 +122,15 @@ export function userNameFromPasswd(passwd: string, uid: number): string | undefi
   return undefined;
 }
 
+/**
+ * True if the shell process exists and runs nothing (no child process) — safe to type a command into.
+ * Used to reuse a terminal VS Code revived after a full restart. Linux only; false if unknown.
+ */
+export function isIdleShell(shellPid: number, procRoot = "/proc"): boolean {
+  if (!fs.existsSync(path.join(procRoot, String(shellPid), "task"))) return false;
+  return childPids(shellPid, procRoot).length === 0;
+}
+
 // --- procfs access ---
 
 const MAX_DEPTH = 6; // shell → su → bash → claude is depth 3; keep a safety bound

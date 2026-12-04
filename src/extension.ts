@@ -24,7 +24,7 @@ import {
   readSessionLaunchHints,
   resolveDisplayName,
 } from "./claude-dir";
-import { identifyRunningSessions, inspectClaudeProcess } from "./process-inspector";
+import { identifyRunningSessions, inspectClaudeProcess, isIdleShell } from "./process-inspector";
 import { chooseAdoptSession, type AdoptCandidate } from "./adopt-plan";
 import { getProcessStartTime } from "./process-check";
 import { planRestore } from "./restore-plan";
@@ -39,7 +39,7 @@ import type { AllSessionInput, GroupModel, TreeInputs } from "./session-tree-mod
 import { applyDrop, nextSavedOrder, orderLive, sortForRestore, type LiveOrder } from "./session-order";
 import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
-import { buildClaudeCommand, wrapCommand, prefixedName, DEFAULT_SHELL_WRAPPER } from "./command-builder";
+import { buildClaudeCommand, wrapCommand, prefixedName, withCwd, DEFAULT_SHELL_WRAPPER } from "./command-builder";
 import type { ClaudeCommandOptions } from "./command-builder";
 
 let log: vscode.LogOutputChannel;
@@ -504,24 +504,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       if (node?.type !== "item") return;
       const { mapping, discovered, session } = node.item;
       if (session) {
-        // Fresh check right before starting: never start a session that is already running somewhere
-        const now = runningInfo();
-        if (now.runningIds.has(session.sessionId)) {
-          vscode.window.showWarningMessage(
-            `Terminal Session Recall: session ${session.sessionId.slice(0, 8)} is already running — not started again.`,
-          );
-          tree.refresh();
-          return;
-        }
-        if (now.unknownCwds.has(normalizePath(session.cwd))) {
-          const go = await vscode.window.showWarningMessage(
-            `A claude whose session cannot be identified (started with --continue or without a name) is running in ` +
-            `${session.cwd}. If it is this session, resuming would run it twice. Resume anyway?`,
-            { modal: true },
-            "Resume",
-          );
-          if (go !== "Resume") return;
-        }
+        // resumeSession refuses a session that is already running (fresh check, every path)
         await resumeSession(
           store,
           { sessionId: session.sessionId, displayName: session.label, projectPath: session.cwd },
@@ -810,7 +793,6 @@ async function startNewSession(
   const terminal = vscode.window.createTerminal({
     name,
     cwd: projectPath,
-    isTransient: true,
   });
   terminal.show();
   terminal.sendText(buildLaunchCommand({ ...launch, mode: { kind: "new", sessionId }, cwd: projectPath }));
@@ -860,6 +842,32 @@ async function resumeSession(
     return false;
   }
 
+  // Never run a session twice (every resume path goes through here: sidebar, menu, presets, auto-restore)
+  const running = identifyRunning();
+  if (running.bySession.has(sessionId)) {
+    log.info(`resumeSession: ${sessionId.slice(0, 8)} is already running (pid ${running.bySession.get(sessionId)?.join(", ")}) — not started again`);
+    if (!opts.isAutoRestore) {
+      vscode.window.showWarningMessage(
+        `Terminal Session Recall: session ${sessionId.slice(0, 8)} is already running — not started again.`,
+      );
+    }
+    onUpdate();
+    return false;
+  }
+  if (running.unidentified.some((p) => normalizePath(p.cwd) === normalizePath(projectPath))) {
+    if (opts.isAutoRestore) {
+      log.info(`resumeSession: ${sessionId.slice(0, 8)} skipped — an unidentified claude runs in ${projectPath}`);
+      return false;
+    }
+    const go = await vscode.window.showWarningMessage(
+      `A claude whose session cannot be identified (started with --continue or without a name) is running in ` +
+      `${projectPath}. If it is this session, resuming would run it twice. Resume anyway?`,
+      { modal: true },
+      "Resume",
+    );
+    if (go !== "Resume") return false;
+  }
+
   const userName = launch.userName || getUserName();
   const terminalName = opts.terminalName
     ?? prefixedName(`TS Recall: ${opts.displayName.slice(0, 30)}`, userName);
@@ -877,12 +885,18 @@ async function resumeSession(
   const action = cfg().get<ResumeDialogAction>("resumeDialogAction", "summary");
   const command = buildLaunchCommand({ ...launch, mode: { kind: "resume", sessionId }, cwd: projectPath });
 
-  const terminal = vscode.window.createTerminal({
+  // After a full restart VS Code revives persistent terminals with a new, idle shell under the same name:
+  // reuse it instead of opening a second terminal next to an empty one.
+  const revived = await findRevivedTerminal(terminalName, terminalSessionMap);
+  const terminal = revived ?? vscode.window.createTerminal({
     name: terminalName,
     cwd: projectPath,
-    isTransient: true,
   });
-  executeClaudeCommand(terminal, command, { action, isAutoRestore: opts.isAutoRestore ?? false });
+  if (revived) log.info(`resumeSession: reusing revived terminal "${terminalName}"`);
+  executeClaudeCommand(terminal, revived ? withCwd(command, projectPath) : command, {
+    action,
+    isAutoRestore: opts.isAutoRestore ?? false,
+  });
   terminal.show();
   terminalSessionMap.set(terminal, { sessionId, projectPath });
   log.info(`resumeSession: ${sessionId.slice(0, 8)} "${terminalName}" cwd=${projectPath}`);
@@ -895,6 +909,23 @@ async function resumeSession(
 
   onUpdate();
   return true;
+}
+
+/**
+ * A terminal VS Code revived after a full restart: same name, not tracked, shell alive and idle.
+ * Linux only (needs /proc to be sure nothing runs in it); elsewhere a new terminal is opened.
+ */
+async function findRevivedTerminal(
+  name: string,
+  terminalSessionMap: TerminalSessionMap,
+): Promise<vscode.Terminal | undefined> {
+  if (process.platform !== "linux") return undefined;
+  for (const t of vscode.window.terminals) {
+    if (t.name !== name || terminalSessionMap.has(t) || t.exitStatus !== undefined) continue;
+    const pid = await withTimeout(t.processId, 1000);
+    if (pid !== undefined && isIdleShell(pid)) return t;
+  }
+  return undefined;
 }
 
 /** Resume a stored mapping, honouring its remembered launch parameters */
@@ -1670,8 +1701,7 @@ async function showQuickPick(
       const terminal = vscode.window.createTerminal({
         name: "TS Recall: continue",
         cwd: projectPath,
-        isTransient: true,
-      });
+          });
       executeClaudeCommand(
         terminal,
         buildLaunchCommand({ mode: { kind: "continue" }, cwd: projectPath }),

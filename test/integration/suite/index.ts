@@ -305,6 +305,23 @@ if (PHASE === "1") {
     }
   });
 
+  test("REGRESSION (2.5.2): terminals started by the extension are persistent (no isTransient) → survive Reload Window", async () => {
+    const names = [mapping(loadState().newSessionId!)?.terminalName, mapping(OTHER_ID)?.terminalName];
+    for (const name of names) {
+      const t = vscode.window.terminals.find((x) => x.name === name);
+      assert.ok(t, `terminal ${name} open`);
+      assert.notEqual((t.creationOptions as vscode.TerminalOptions).isTransient, true, `${name} must not be transient`);
+    }
+  });
+
+  test("REGRESSION (2.5.2): resuming a session that is already running is refused on EVERY path (here: tracked Live item)", async () => {
+    const m = await waitFor("resumed All-projects session tracked", () => mapping(OTHER_ID));
+    assert.equal(resumes(OTHER_ID).length, 1);
+    await vscode.commands.executeCommand("claudeResurrect.view.resume", { type: "item", item: { mapping: m } });
+    await sleep(3000);
+    assert.equal(resumes(OTHER_ID).length, 1, "not started a second time");
+  });
+
   test("a claude started with --continue is identified via the CLI registry → Adopt with the exact session", async () => {
     const term = vscode.window.createTerminal({ name: "continue claude", cwd: CONT_DIR });
     term.sendText(`${FAKE} --continue`);
@@ -477,6 +494,14 @@ if (PHASE === "2") {
       assert.ok(vscode.window.terminals.some((t) => t.name === name), `terminal ${name}`);
     }
     assert.equal(resumes(DISTRACTOR_ID).length, 0);
+  });
+
+  test("after restart (2.5.2): no duplicate terminals — a revived terminal is reused, not doubled", async () => {
+    await waitFor("restored", () => ORDER_SET.every((n) => vscode.window.terminals.some((t) => t.name === n)), 30_000);
+    await sleep(2000);
+    for (const n of [...ORDER_SET, ...Object.keys(NAMED)]) {
+      assert.equal(vscode.window.terminals.filter((t) => t.name === n).length, 1, `exactly one "${n}"`);
+    }
   });
 
   test("Reset Live Order returns to following the terminal order", async () => {

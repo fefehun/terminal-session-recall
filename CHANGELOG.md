@@ -1,12 +1,20 @@
 # Changelog
 
-## Unreleased (fefehun)
+## 2.5.2 (fefehun)
 
+- Fix: **terminals started by the extension are lost after `Developer: Reload Window`** — they were created with
+  `isTransient: true`, which excludes them from VS Code's terminal persistence on reload too: the tab vanished while
+  `claude` kept running unseen (in code-server's pty host), and at startup the session was only logged as
+  "still running (another window?)". Now terminals are persistent; after a reload they are re-attached (same shell PID)
+- Full restart: VS Code revives persistent terminals with a new shell under the same name — the restore now reuses
+  such an idle, untracked terminal (Linux, `/proc`) instead of skipping the session or opening a second terminal;
+  a same-named terminal whose PID is not known yet is still skipped
+- Fix: **resuming a session that is already running is refused on every path** (sidebar Live/Resumable items,
+  menu, presets, auto-restore) — before, only All projects items were checked, so a session could run twice
 - Test: contract tests for the newest CLI dependencies — names read from the end of the session file (latest name
   after a rename) and the process registry `<config>/sessions/<pid>.json` (`procStart` = `/proc/<pid>/stat` field 22)
 - `npm run check:cli` also checks the process registry of every config dir (fields, file name = pid, `procStart`
   of live processes); verified on CLI 2.1.335
-- No change to the extension itself
 
 ## 2.5.1 (fefehun)
 

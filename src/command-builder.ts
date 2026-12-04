@@ -78,6 +78,11 @@ export function wrapCommand(opts: WrapOptions): string {
   return template.replace(/\{(user|cwd|cmd|script)\}/g, (_m, key: string) => values[key]);
 }
 
+/** `cd <cwd> && <cmd>` — for typing into an existing shell whose directory is not known (reused terminal). */
+export function withCwd(cmd: string, cwd: string): string {
+  return `cd ${shellEscape(cwd)} && ${cmd}`;
+}
+
 /** Prefix a terminal name with `[user] ` when a userName is in effect. */
 export function prefixedName(name: string, userName?: string): string {
   return userName ? `[${userName}] ${name}` : name;
