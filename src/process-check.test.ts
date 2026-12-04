@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { isProcessAlive } from "./process-check";
 
-describe("isProcessAlive", () => {
+// Windows: every check spawns powershell.exe, which on CI runners sometimes takes > 5 s (default timeout) → flaky
+const TIMEOUT = process.platform === "win32" ? 30_000 : 5_000;
+
+describe("isProcessAlive", { timeout: TIMEOUT }, () => {
   it("returns false for a PID that does not exist", async () => {
     // PID 99999999 is extremely unlikely to exist
     const result = await isProcessAlive(99999999, Date.now());

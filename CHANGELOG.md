@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.2 (fefehun)
+
+- CI: the `isProcessAlive` tests get a 30 s timeout on Windows — each check spawns `powershell.exe`, which on GitHub
+  runners sometimes takes longer than the 5 s default (flaky `quality-gate (windows-latest)`). No product change
+
 ## 2.6.1 (fefehun)
 
 - Fix: **a session whose claude was re-run by hand in its terminal becomes Live again** — after claude exited in a
