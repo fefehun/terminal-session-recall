@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planRestore, type RestoreInputs } from "./restore-plan";
+import { planReattach, planRestore, type RestoreInputs } from "./restore-plan";
 import type { SessionMapping } from "./types";
 
 const m = (sessionId: string, terminalName: string, pid?: number): SessionMapping =>
@@ -63,5 +63,43 @@ describe("planRestore", () => {
 
   it("keeps input order", () => {
     expect(plan({ active: [m("c", "C"), m("a", "A"), m("b", "B")] }).map((d) => d[0])).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("planReattach (2.6.1: claude re-run by hand in a tracked terminal)", () => {
+  const done = (sessionId: string, terminalName: string, pid?: number): SessionMapping =>
+    ({ ...m(sessionId, terminalName, pid), status: "completed" });
+  const t = (name: string, pid: number | undefined, claudeSessionId?: string) => ({ name, pid, claudeSessionId });
+
+  it("completed session running again in its own shell (same PID) → reattach", () => {
+    const r = planReattach([done("A", "presenter", 133)], [t("other", 1, "X"), t("presenter", 133, "A")]);
+    expect(r.map((x) => [x.mapping.sessionId, x.terminalIndex])).toEqual([["A", 1]]);
+  });
+
+  it("revived terminal (new shell PID) with the same name running the session → reattach by name", () => {
+    expect(planReattach([done("A", "presenter", 133)], [t("presenter", 999, "A")]).map((x) => x.terminalIndex)).toEqual([0]);
+  });
+
+  it("no claude / another session in the terminal → nothing (Adopt stays the manual way)", () => {
+    expect(planReattach([done("A", "presenter", 133)], [t("presenter", 133, undefined)])).toEqual([]);
+    expect(planReattach([done("A", "presenter", 133)], [t("presenter", 133, "B")])).toEqual([]);
+  });
+
+  it("session running in an unrelated terminal (other name, other PID) → nothing", () => {
+    expect(planReattach([done("A", "presenter", 133)], [t("elsewhere", 5, "A")])).toEqual([]);
+  });
+
+  it("active mappings are ignored; PID match beats a name match; each terminal used once", () => {
+    const active = m("C", "c", 7);
+    const r = planReattach(
+      [active, done("A", "same", 10), done("B", "same", 20)],
+      [t("same", 20, "B"), t("same", 10, "A"), t("c", 7, "C")],
+    );
+    expect(r.map((x) => [x.mapping.sessionId, x.terminalIndex])).toEqual([["A", 1], ["B", 0]]);
+  });
+
+  it("inactive sessions qualify too", () => {
+    const inactive: SessionMapping = { ...m("A", "x", 3), status: "inactive" };
+    expect(planReattach([inactive], [t("x", 3, "A")])).toHaveLength(1);
   });
 });

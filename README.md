@@ -38,6 +38,8 @@
 - **Survives Reload Window** — terminals are persistent: `Developer: Reload Window` keeps the tab and the running
   `claude`; after a full restart a terminal VS Code revives (same name, new idle shell) is reused for the resume
   instead of opening a second one (Linux)
+- **Re-run by hand** — if you quit claude in a tracked terminal and start the same session there again yourself
+  (`claude --resume <id>`), the session becomes Live again automatically (Linux)
 - **Never twice** — resuming a session that is already running is refused on every path (sidebar, menu, presets)
 - **Resume dialog handling** — answers the CLI's large-session resume dialog (`summary` / `full` / `ask`)
 - **Custom CLI arguments** — `claudeArgs` for every session, plus per-preset args

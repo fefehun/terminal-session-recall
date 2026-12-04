@@ -56,3 +56,42 @@ export function planRestore(input: RestoreInputs): RestoreDecision[] {
     return { kind: "restore", mapping: m };
   });
 }
+
+/** An open terminal and the session its claude runs (if any) */
+export interface ClaudeTerminalInfo {
+  readonly name: string;
+  /** Shell PID; undefined if not known */
+  readonly pid: number | undefined;
+  /** Session the claude below this shell runs (CLI registry / argv); undefined = no claude / unknown */
+  readonly claudeSessionId: string | undefined;
+}
+
+/**
+ * 2.6.1: a tracked session that is no longer active (claude exited → "completed", or "inactive") becomes Live again
+ * when, in an open terminal not bound to an active session, exactly this session runs again (e.g. the user re-ran
+ * `claude --resume <id>` by hand in the same terminal). Match by shell PID first, then by terminal name (a terminal
+ * revived after a restart has a new shell). Each mapping and terminal is used at most once. Pure.
+ */
+export function planReattach(
+  dormant: readonly SessionMapping[],
+  terminals: readonly ClaudeTerminalInfo[],
+): { readonly mapping: SessionMapping; readonly terminalIndex: number }[] {
+  const used = new Set<number>();
+  const out: { mapping: SessionMapping; terminalIndex: number }[] = [];
+  const pick = (m: SessionMapping, match: (t: ClaudeTerminalInfo) => boolean): boolean => {
+    const i = terminals.findIndex((t, idx) => !used.has(idx) && t.claudeSessionId === m.sessionId && match(t));
+    if (i < 0) return false;
+    used.add(i);
+    out.push({ mapping: m, terminalIndex: i });
+    return true;
+  };
+  const seen = new Set<string>();
+  const pending: SessionMapping[] = [];
+  for (const m of dormant) {
+    if (m.status === "active" || seen.has(m.sessionId)) continue;
+    seen.add(m.sessionId);
+    if (!(m.pid !== undefined && pick(m, (t) => t.pid === m.pid))) pending.push(m);
+  }
+  for (const m of pending) pick(m, (t) => t.name === m.terminalName);
+  return out;
+}

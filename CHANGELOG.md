@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.6.1 (fefehun)
+
+- Fix: **a session whose claude was re-run by hand in its terminal becomes Live again** — after claude exited in a
+  tracked terminal the session was "completed"; running `claude --resume <id>` again in the same terminal was not
+  noticed, so the session showed up only under Untracked terminals with an Adopt button (preset or not). Now, when
+  exactly that session runs again in its terminal (same shell PID, or same name after a restart; identified via the
+  CLI registry / argv), it is re-attached as Live — at startup and a few seconds after a `claude` command starts in
+  a terminal (Linux, `/proc`)
+
 ## 2.6.0 (fefehun)
 
 - Add: **see which session is working and which is waiting for you** — Live and Untracked terminal items show the

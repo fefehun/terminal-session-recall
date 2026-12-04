@@ -28,7 +28,7 @@ import {
 import { identifyRunningSessions, inspectClaudeProcess, isIdleShell } from "./process-inspector";
 import { chooseAdoptSession, type AdoptCandidate } from "./adopt-plan";
 import { getProcessStartTime } from "./process-check";
-import { planRestore } from "./restore-plan";
+import { planReattach, planRestore } from "./restore-plan";
 import { isSameOrSubPath, normalizePath } from "./normalize-path";
 import { openPresetsPanel } from "./preset-webview";
 import {
@@ -412,6 +412,20 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     vscode.window.onDidOpenTerminal((t) => {
       knownNames.set(t, t.name);
       tree.refresh();
+    }),
+  );
+
+  // --- claude (re)started by hand in a terminal → a dormant tracked session may run again (2.6.1) ---
+  context.subscriptions.push(
+    vscode.window.onDidStartTerminalShellExecution(({ execution }) => {
+      if (!projectPath || !/\bclaude\b/.test(execution.commandLine.value)) return;
+      const path = projectPath;
+      // the CLI writes its registry shortly after start → check twice
+      for (const delay of [3000, 10000]) {
+        setTimeout(() => {
+          void reattachRelaunched(store, path, terminalSessionMap, "relaunch").then((n) => { if (n > 0) updateStatusBar(); });
+        }, delay);
+      }
     }),
   );
 
@@ -1069,7 +1083,62 @@ async function reconcileActiveSessions(
       toRestore.push(d.mapping);
     }
   }
+  await reattachRelaunched(store, projectPath, terminalSessionMap, "startup");
   return toRestore;
+}
+
+/**
+ * 2.6.1: a tracked session that is no longer active becomes Live again when exactly this session runs again in an
+ * open terminal not bound to an active session (claude re-run by hand in the same terminal). Linux only (/proc).
+ * Returns how many sessions were re-attached.
+ */
+let reattachRunning = false;
+async function reattachRelaunched(
+  store: SessionStore,
+  projectPath: string,
+  terminalSessionMap: TerminalSessionMap,
+  why: string,
+): Promise<number> {
+  if (process.platform !== "linux" || reattachRunning) return 0;
+  reattachRunning = true;
+  try {
+    const all = store.getAll().filter((m) => isSameOrSubPath(m.projectPath, projectPath));
+    const dormant = all.filter((m) => m.status !== "active");
+    if (dormant.length === 0) return 0;
+    const activeIds = new Set(all.filter((m) => m.status === "active").map((m) => m.sessionId));
+    const activeNames = new Set(all.filter((m) => m.status === "active").map((m) => m.terminalName));
+    const candidates = vscode.window.terminals.filter((t) => {
+      const tracked = terminalSessionMap.get(t);
+      return tracked ? !activeIds.has(tracked.sessionId) : !activeNames.has(t.name);
+    });
+    if (candidates.length === 0) return 0;
+    const running = identifyRunning();
+    const infos = await Promise.all(candidates.map(async (t) => {
+      const pid = t.exitStatus === undefined ? await withTimeout(t.processId, 1000) : undefined;
+      const claude = pid !== undefined ? inspectClaudeProcess(pid) : undefined;
+      return { name: t.name, pid, claudeSessionId: claude ? running.byPid.get(claude.pid) : undefined };
+    }));
+    let n = 0;
+    for (const { mapping, terminalIndex } of planReattach(dormant, infos)) {
+      const t = candidates[terminalIndex];
+      const pid = infos[terminalIndex].pid;
+      const pidCreatedAt = pid !== undefined ? await getProcessStartTime(pid) : undefined;
+      terminalSessionMap.set(t, { sessionId: mapping.sessionId, projectPath: mapping.projectPath });
+      await store.upsert({
+        ...mapping,
+        status: "active",
+        terminalName: t.name,
+        lastSeen: Date.now(),
+        ...(pid !== undefined ? { pid } : {}),
+        ...(pidCreatedAt !== undefined ? { pidCreatedAt } : {}),
+      });
+      log.info(`${why}: ${mapping.sessionId.slice(0, 8)} (${mapping.status}) runs again in terminal "${t.name}" → Live`);
+      n++;
+    }
+    return n;
+  } finally {
+    reattachRunning = false;
+  }
 }
 
 /** Auto-restore sessions that were active when VSCode died */

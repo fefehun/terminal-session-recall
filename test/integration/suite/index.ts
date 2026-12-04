@@ -447,6 +447,27 @@ if (PHASE === "1") {
     await refreshTree();
     assert.equal(treeItem("untracked", (i) => i.label === "outside agent"), undefined);
   });
+
+  test("REGRESSION (2.6.1): claude re-run by hand in the terminal of a completed session → Live again (no Adopt)", async () => {
+    // the first "Quick exit" terminal (completed session, stays completed on close) would only be focused
+    const old = vscode.window.terminals.filter((t) => t.name === "Quick exit");
+    old.forEach((t) => t.dispose());
+    await waitFor("old quick-exit closed", () => !vscode.window.terminals.some((t) => t.name === "Quick exit"));
+    assert.equal(mapping(loadState().exitedSessionId!)?.status, "completed", "closing keeps completed");
+    const before = new Set(api.getMappings().map((m) => m.sessionId));
+    await vscode.commands.executeCommand("claudeResurrect.launchPreset", "Quick exit");
+    const m = await waitFor("second quick-exit mapping", () => api.getMappings().find((x) => !before.has(x.sessionId)));
+    await waitFor("completed", () => mapping(m.sessionId)?.status === "completed", 20_000);
+    const term = vscode.window.terminals.filter((t) => t.name === m.terminalName).at(-1)!;
+    term.sendText(`${FAKE} --resume ${m.sessionId}`); // by hand, not via the extension
+    await waitFor("active again", () => mapping(m.sessionId)?.status === "active", 30_000);
+    const live = await waitForTreeItem("re-run session in Live", "live", (i) => i.mapping?.sessionId === m.sessionId);
+    assert.match(live.description, /^working · /);
+    await refreshTree();
+    assert.equal(treeItem("untracked", (i) => i.label === m.terminalName), undefined, "not offered for Adopt");
+    term.dispose(); // closed by the user → inactive, phase 2 does not restore it
+    await waitFor("inactive after close", () => mapping(m.sessionId)?.status === "inactive");
+  });
 }
 
 if (PHASE === "2") {
