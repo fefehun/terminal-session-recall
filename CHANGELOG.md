@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.1 (fefehun)
+
+- Fix: **Manage Presets showed an empty page in 2.7.0** — a regex in the new Config dir column was mangled inside the
+  page template (`/\/+$/` → `//+$/`), turning the rest of the line into a comment and the whole page script into a
+  syntax error. The presets themselves were never touched (settings intact, sidebar showed them)
+- Test: the Manage Presets page script is syntax-checked in the unit tests
+
 ## 2.7.0 (fefehun)
 
 - Add: **launch with a chosen subscription (config dir)** — with two or more `claudeConfigDirs`:

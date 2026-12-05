@@ -219,7 +219,8 @@ function getNonce(): string {
   return crypto.randomBytes(16).toString("base64url");
 }
 
-function getWebviewHtml(webview: vscode.Webview): string {
+/** Exported for the script syntax test (preset-webview.test.ts) */
+export function getWebviewHtml(_webview?: vscode.Webview): string {
   const nonce = getNonce();
 
   return /*html*/ `<!DOCTYPE html>
@@ -455,7 +456,8 @@ function getWebviewHtml(webview: vscode.Webview): string {
           const opts = configDirs.slice();
           if (p.configDir && opts.indexOf(p.configDir) < 0) opts.push(p.configDir);
           for (const d of opts) {
-            const name = d.replace(/\/+$/, '').split('/').pop() || d;
+            // no regex here: backslashes inside this TS template literal are easy to break (2.7.1)
+            const name = d.split('/').filter(Boolean).pop() || d;
             html += '<option value="' + esc(d) + '"' + (p.configDir === d ? ' selected' : '') + ' title="' + esc(d) + '">' + esc(name) + '</option>';
           }
           html += '</select></td>';

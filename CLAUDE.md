@@ -55,7 +55,7 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
 | `command-builder.ts` | shell-parancs építés, escape, `shellWrapper` | ✅ (valódi shell-lel is) |
 | `process-inspector.ts` | Linux `/proc` bejárás (adopt) | ✅ (fake procfs) |
 | `preset-utils.ts` | preset validálás, átnevezés | ✅ |
-| `preset-webview.ts` | Manage Presets webview | ❌ (F5 / kézi) |
+| `preset-webview.ts` | Manage Presets webview | szkript-szintaxis ✅, működés: F5 / kézi (template literálban ne használj backslash-t) |
 | `session-tree-model.ts` | oldalsávos nézet adatmodellje (csoportok, jelölések) — tiszta | ✅ |
 | `session-tree.ts` | oldalsávos nézet TreeDataProvider (vscode) | integrációs |
 | `format.ts` | kor / méret feliratok | ✅ |
