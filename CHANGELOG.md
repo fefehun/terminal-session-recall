@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.7.2 (fefehun)
+
+- Fix: **Manage Presets table layout** — the Config dir dropdown overlapped the Auto checkbox (the new column had no
+  width in the fixed table layout). Columns now always add up to 100%: ▸ | Label | Working Directory | Session ID |
+  CLI Args | Config dir (only with 2+ config dirs) | Auto | Actions; fields and dropdowns stay inside their cell,
+  the Actions buttons sit under their header
+- The rarely used User and Terminal Name columns are gone: a per-row details line (▸) edits User, Terminal name and
+  Shell wrapper (the latter was not editable in the UI before); a differing terminal name / user shows as a hint under
+  the label. Session ID is a narrow field (its start is visible, the full id in the tooltip)
+- Test: the page script is run against a minimal DOM stub — widths add up to 100%, no User/Terminal Name columns,
+  details row toggles
+
 ## 2.7.1 (fefehun)
 
 - Fix: **Manage Presets showed an empty page in 2.7.0** — a regex in the new Config dir column was mangled inside the
