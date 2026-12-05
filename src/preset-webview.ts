@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import * as crypto from "node:crypto";
 import type { SessionPreset } from "./types";
-import { isValidSessionId, lookupSessionFileSize } from "./claude-dir";
+import { getClaudeDirs, isValidSessionId, lookupSessionFileSize } from "./claude-dir";
 import { sanitizePresets } from "./preset-utils";
 import { DEFAULT_SHELL_WRAPPER, splitArgs } from "./command-builder";
 
@@ -210,6 +210,8 @@ function sendPresets(panel: vscode.WebviewPanel): void {
     globalUserName: config.get<string>("userName", ""),
     globalClaudeArgs: config.get<string[]>("claudeArgs", []),
     globalShellWrapper: config.get<string>("shellWrapper", DEFAULT_SHELL_WRAPPER),
+    // XVII: config dir choice only with ≥ 2 claudeConfigDirs
+    configDirs: getClaudeDirs().length >= 2 ? getClaudeDirs() : [],
   });
 }
 
@@ -412,6 +414,7 @@ function getWebviewHtml(webview: vscode.Webview): string {
     let globalUserName = '';
     let globalClaudeArgs = [];
     let globalShellWrapper = '';
+    let configDirs = [];
 
     function render() {
       const container = document.getElementById('content');
@@ -427,6 +430,7 @@ function getWebviewHtml(webview: vscode.Webview): string {
       html += '<th class="col-session">Session ID</th>';
       html += '<th class="col-args">CLI Args</th>';
       html += '<th class="col-tname">Terminal Name</th>';
+      if (configDirs.length > 0) html += '<th class="col-cfg" title="Claude config dir (subscription) to launch with">Config dir</th>';
       html += '<th class="col-auto">Auto</th>';
       html += '<th class="col-actions">Actions</th>';
       html += '</tr></thead><tbody>';
@@ -445,6 +449,17 @@ function getWebviewHtml(webview: vscode.Webview): string {
         html += '<input type="text" data-idx="' + i + '" data-field="sessionId" value="' + esc(p.sessionId || '') + '" placeholder="(empty = new)" style="width:calc(100% - 14px)"></td>';
         html += '<td><input type="text" data-idx="' + i + '" data-field="args" value="' + esc((p.args || []).join(' ')) + '" placeholder="--flag"></td>';
         html += '<td><input type="text" data-idx="' + i + '" data-field="terminalName" value="' + esc(p.terminalName || '') + '" placeholder="' + esc(p.label || 'auto') + '"></td>';
+        if (configDirs.length > 0) {
+          html += '<td><select data-idx="' + i + '" data-field="configDir" title="Last used = the dir the session last ran with">';
+          html += '<option value=""' + (!p.configDir ? ' selected' : '') + '>Last used</option>';
+          const opts = configDirs.slice();
+          if (p.configDir && opts.indexOf(p.configDir) < 0) opts.push(p.configDir);
+          for (const d of opts) {
+            const name = d.replace(/\/+$/, '').split('/').pop() || d;
+            html += '<option value="' + esc(d) + '"' + (p.configDir === d ? ' selected' : '') + ' title="' + esc(d) + '">' + esc(name) + '</option>';
+          }
+          html += '</select></td>';
+        }
         html += '<td style="text-align:center"><input type="checkbox" data-idx="' + i + '" data-field="autoLaunch"' + (p.autoLaunch ? ' checked' : '') + '></td>';
         html += '<td class="actions-cell">';
         html += '<button class="icon-btn" data-action="launch" data-idx="' + i + '" title="Launch">&#9654;</button>';
@@ -473,6 +488,7 @@ function getWebviewHtml(webview: vscode.Webview): string {
         if (p.args && p.args.length > 0) cleaned.args = p.args;
         if (p.terminalName) cleaned.terminalName = p.terminalName;
         if (p.autoLaunch) cleaned.autoLaunch = true;
+        if (p.configDir) cleaned.configDir = p.configDir;
         return cleaned;
       });
     }
@@ -587,6 +603,7 @@ function getWebviewHtml(webview: vscode.Webview): string {
         globalUserName = msg.globalUserName || '';
         globalClaudeArgs = msg.globalClaudeArgs || [];
         globalShellWrapper = msg.globalShellWrapper || '';
+        configDirs = msg.configDirs || [];
         // Update global settings inputs (only if not focused to avoid overwriting user typing)
         var userNameEl = document.getElementById('global-userName');
         if (document.activeElement !== userNameEl) userNameEl.value = globalUserName;

@@ -266,4 +266,19 @@ describe("preset link on Resumable / Completed / All projects", () => {
     expect(group(t, "untracked").items[0].description).toBe("needs you: input needed · claude running · adopt?");
     expect(itemsNeedingUser(t).map((i) => i.label)).toEqual(["B", "U"]);
   });
+
+  it("config dir (XVII): non-default dir shown in the description, every known dir in the tooltip", () => {
+    const t = buildSessionTree(inputs({
+      mappings: [m({ terminalName: "A", sessionId: id(1) }), m({ terminalName: "B", sessionId: id(2) }), m({ terminalName: "C", sessionId: id(3) })],
+      openTerminalNames: new Set(["A", "B", "C"]),
+      configDirOf: (sid) => (sid === id(1) ? { dir: "/c/.claude-alter", isDefault: false }
+        : sid === id(2) ? { dir: "/c/.claude", isDefault: true } : undefined),
+    }));
+    const [a, b, c] = group(t, "live").items;
+    expect(a.description).toContain(".claude-alter");
+    expect(a.tooltip).toContain("Config dir: `/c/.claude-alter`");
+    expect(b.description).not.toContain(".claude");
+    expect(b.tooltip).toContain("Config dir: `/c/.claude (default)`");
+    expect(c.tooltip).not.toContain("Config dir");
+  });
 });

@@ -15,6 +15,9 @@ import {
   readSessionDisplayInfoByFile,
   readSessionRegistry,
   watchSessionRegistry,
+  getClaudeDir,
+  getClaudeDirs,
+  realConfigDirPath,
   setClaudeConfigDirs,
   toStartable,
   type StartableSession,
@@ -25,7 +28,7 @@ import {
   readSessionLaunchHints,
   resolveDisplayName,
 } from "./claude-dir";
-import { identifyRunningSessions, inspectClaudeProcess, isIdleShell } from "./process-inspector";
+import { identifyRunningSessions, inspectClaudeProcess, isIdleShell, readProcessEnv } from "./process-inspector";
 import { chooseAdoptSession, type AdoptCandidate } from "./adopt-plan";
 import { getProcessStartTime } from "./process-check";
 import { planReattach, planRestore } from "./restore-plan";
@@ -41,7 +44,10 @@ import { activityLabel, type SessionActivity } from "./session-activity";
 import { applyDrop, nextSavedOrder, orderLive, sortForRestore, type LiveOrder } from "./session-order";
 import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
-import { buildClaudeCommand, wrapCommand, prefixedName, withCwd, DEFAULT_SHELL_WRAPPER } from "./command-builder";
+import { buildClaudeCommand, wrapCommand, prefixedName, withCwd, withEnv, DEFAULT_SHELL_WRAPPER } from "./command-builder";
+import {
+  configDirEnv, configDirFromEnv, configDirLabel, effectiveConfigDir, matchConfigured, orderChoices, sameDir,
+} from "./config-dir-choice";
 import type { ClaudeCommandOptions } from "./command-builder";
 
 let log: vscode.LogOutputChannel;
@@ -54,6 +60,8 @@ export interface TerminalSessionRecallApi {
   /** Same as a drag & drop in the Live group (moved before target; undefined = end) */
   reorderLive(moved: readonly string[], target: string | undefined): Promise<void>;
   getLiveOrder(): LiveOrder;
+  /** Config dir a session (or "preset:<label>" / "new") last ran with (XVII) */
+  getLastConfigDir(key: string): string | undefined;
 }
 
 export function activate(context: vscode.ExtensionContext): TerminalSessionRecallApi {
@@ -142,6 +150,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
   const warnedDuplicates = new Set<string>();
   const runningInfo = (): RunningInfo => {
     const r = identifyRunning();
+    learnConfigDirs(store, r.byPid);
     for (const [id, pids] of r.bySession) {
       if (pids.length > 1 && !warnedDuplicates.has(id)) {
         warnedDuplicates.add(id);
@@ -236,6 +245,12 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
       allScanning: allStartable === undefined || allScanning,
       homeDir: os.homedir(),
       activityOf: (id) => lastRunning.activity.get(id),
+      configDirOf: launchConfigDirs()
+        ? (id) => {
+          const dir = store.getLastConfigDir(id);
+          return dir ? { dir, isDefault: sameDir(dir, getClaudeDir(), realConfigDirPath) } : undefined;
+        }
+        : undefined,
     };
   };
   const tree = new SessionTreeProvider(buildTreeInputs, reorderLive);
@@ -694,6 +709,7 @@ export function activate(context: vscode.ExtensionContext): TerminalSessionRecal
     getSessionTree: () => tree.snapshot(),
     reorderLive,
     getLiveOrder: () => store.getLiveOrder(),
+    getLastConfigDir: (key) => store.getLastConfigDir(key),
   };
 }
 
@@ -779,17 +795,25 @@ type TerminalSessionMap = Map<vscode.Terminal, TrackedTerminal>;
 interface LaunchOptions extends LaunchParams {
   readonly mode: ClaudeCommandOptions["mode"];
   readonly cwd: string;
+  /** Config dir chosen for this launch (chooseConfigDir); undefined = feature off */
+  readonly runConfigDir?: string;
 }
 
 /** Build the final shell command for a launch (claudeArgs + optional user wrapper). */
 function buildLaunchCommand(opts: LaunchOptions): string {
   const userName = opts.userName || getUserName();
   const claudePath = userName ? resolveClaudePathForWrap(getClaudePath()) : getClaudePath();
-  const cmd = buildClaudeCommand({
+  const claudeCmd = buildClaudeCommand({
     claudePath,
     mode: opts.mode,
     extraArgs: [...getClaudeArgs(), ...(opts.extraArgs ?? [])],
   });
+  const envDir = configDirEnv(opts.runConfigDir, getClaudeDir(), realConfigDirPath);
+  let cmd = claudeCmd;
+  if (envDir !== undefined) {
+    if (process.platform === "win32") log.warn(`config dir ${envDir}: CLAUDE_CONFIG_DIR prefix is not supported on Windows — default dir used`);
+    else cmd = withEnv(claudeCmd, { CLAUDE_CONFIG_DIR: envDir });
+  }
   return wrapCommand({
     cmd,
     cwd: opts.cwd,
@@ -807,8 +831,63 @@ function compactLaunch(p: LaunchParams): LaunchParams | undefined {
     ...(p.presetLabel ? { presetLabel: p.presetLabel } : {}),
     ...(p.renamed ? { renamed: true } : {}),
     ...(p.adopted ? { adopted: true } : {}),
+    ...(p.configDir ? { configDir: p.configDir } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+// --- Config dir (subscription) per launch (XVII) ---
+
+/** claudeConfigDirs when there is a choice (≥ 2 dirs), else undefined (feature off: launch as before) */
+function launchConfigDirs(): string[] | undefined {
+  const dirs = getClaudeDirs();
+  return dirs.length >= 2 ? dirs : undefined;
+}
+
+/**
+ * Config dir for a launch: fixed (preset) > last used (keys in order) > default. Asks on manual launches
+ * (askConfigDirOnLaunch) with that one preselected. undefined = feature off; null = the user cancelled.
+ */
+async function chooseConfigDir(
+  store: SessionStore,
+  opts: { readonly keys: readonly (string | undefined)[]; readonly fixed?: string; readonly ask: boolean; readonly what: string },
+): Promise<string | undefined | null> {
+  const dirs = launchConfigDirs();
+  if (!dirs) return undefined;
+  const pre = effectiveConfigDir({
+    configured: dirs,
+    defaultDir: getClaudeDir(),
+    fixed: opts.fixed,
+    lastUsed: opts.keys.map((k) => (k ? store.getLastConfigDir(k) : undefined)),
+  }, realConfigDirPath);
+  if (!opts.ask || !cfg().get<boolean>("askConfigDirOnLaunch", true)) return pre;
+  const hasHistory = opts.fixed !== undefined || opts.keys.some((k) => k && store.getLastConfigDir(k));
+  const picked = await vscode.window.showQuickPick(
+    orderChoices(dirs, pre, realConfigDirPath).map((d, i) => ({
+      label: `$(account) ${configDirLabel(d)}`,
+      description: [d, i === 0 ? (opts.fixed !== undefined ? "preset" : hasHistory ? "last used" : "default") : ""]
+        .filter(Boolean).join(" · "),
+      dir: d,
+    })),
+    { title: `Start "${opts.what}" with which Claude config dir (subscription)?`, placeHolder: "Enter = the first one" },
+  );
+  return picked ? picked.dir : null;
+}
+
+/** Remember the config dir of every identified running claude (its CLAUDE_CONFIG_DIR; Linux /proc) */
+function learnConfigDirs(store: SessionStore, byPid: ReadonlyMap<number, string>): void {
+  const dirs = launchConfigDirs();
+  if (!dirs || process.platform !== "linux") return;
+  for (const [pid, sessionId] of byPid) {
+    const dir = configDirFromEnv(readProcessEnv(pid, "CLAUDE_CONFIG_DIR"), getClaudeDir());
+    if (dir === undefined) continue;
+    void store.setLastConfigDir(sessionId, matchConfigured(dir, dirs, realConfigDirPath) ?? dir);
+  }
+}
+
+async function rememberConfigDir(store: SessionStore, keys: readonly (string | undefined)[], dir: string | undefined): Promise<void> {
+  if (dir === undefined) return;
+  for (const k of keys) if (k) await store.setLastConfigDir(k, dir);
 }
 
 interface StartSessionOptions {
@@ -816,6 +895,10 @@ interface StartSessionOptions {
   /** Explicit terminal name (presets). Default: `TS Recall #N` */
   readonly terminalName?: string;
   readonly launch?: LaunchParams;
+  /** Ask for the config dir (manual launch); default true */
+  readonly ask?: boolean;
+  /** Key whose last config dir applies (e.g. "preset:<label>"); default "new" */
+  readonly configKey?: string;
 }
 
 async function startNewSession(
@@ -830,6 +913,9 @@ async function startNewSession(
   const userName = launch.userName || getUserName();
   const name = opts.terminalName
     ?? prefixedName(`TS Recall #${store.getActive(projectPath).length + 1}`, userName);
+  const configKey = opts.configKey ?? "new";
+  const runConfigDir = await chooseConfigDir(store, { keys: [configKey], fixed: launch.configDir, ask: opts.ask ?? true, what: name });
+  if (runConfigDir === null) return;
 
   // Save to globalState BEFORE creating terminal (crash-safe)
   const mapping: SessionMapping = {
@@ -847,9 +933,10 @@ async function startNewSession(
     cwd: projectPath,
   });
   terminal.show();
-  terminal.sendText(buildLaunchCommand({ ...launch, mode: { kind: "new", sessionId }, cwd: projectPath }));
+  terminal.sendText(buildLaunchCommand({ ...launch, mode: { kind: "new", sessionId }, cwd: projectPath, runConfigDir }));
   terminalSessionMap.set(terminal, { sessionId, projectPath });
-  log.info(`startNewSession: ${sessionId.slice(0, 8)} "${name}" cwd=${projectPath}`);
+  await rememberConfigDir(store, [sessionId, configKey], runConfigDir);
+  log.info(`startNewSession: ${sessionId.slice(0, 8)} "${name}" cwd=${projectPath}${runConfigDir ? ` configDir=${runConfigDir}` : ""}`);
 
   // Record PID + real start time for liveness checking on next startup
   const proc = await shellProcess(terminal);
@@ -923,6 +1010,10 @@ async function resumeSession(
   const userName = launch.userName || getUserName();
   const terminalName = opts.terminalName
     ?? prefixedName(`TS Recall: ${opts.displayName.slice(0, 30)}`, userName);
+  const runConfigDir = await chooseConfigDir(store, {
+    keys: [sessionId], fixed: launch.configDir, ask: !opts.isAutoRestore, what: opts.displayName,
+  });
+  if (runConfigDir === null) return false;
 
   const mapping: SessionMapping = {
     terminalName,
@@ -935,7 +1026,7 @@ async function resumeSession(
   await store.upsert(mapping);
 
   const action = cfg().get<ResumeDialogAction>("resumeDialogAction", "summary");
-  const command = buildLaunchCommand({ ...launch, mode: { kind: "resume", sessionId }, cwd: projectPath });
+  const command = buildLaunchCommand({ ...launch, mode: { kind: "resume", sessionId }, cwd: projectPath, runConfigDir });
 
   // After a full restart VS Code revives persistent terminals with a new, idle shell under the same name:
   // reuse it instead of opening a second terminal next to an empty one.
@@ -951,7 +1042,8 @@ async function resumeSession(
   });
   terminal.show();
   terminalSessionMap.set(terminal, { sessionId, projectPath });
-  log.info(`resumeSession: ${sessionId.slice(0, 8)} "${terminalName}" cwd=${projectPath}`);
+  await rememberConfigDir(store, [sessionId], runConfigDir);
+  log.info(`resumeSession: ${sessionId.slice(0, 8)} "${terminalName}" cwd=${projectPath}${runConfigDir ? ` configDir=${runConfigDir}` : ""}`);
 
   // Record PID + real start time for liveness checking on next startup
   const proc = await shellProcess(terminal);
@@ -1211,6 +1303,7 @@ function presetLaunchParams(preset: SessionPreset): LaunchParams {
     userName: preset.userName || undefined,
     shellWrapper: preset.shellWrapper || undefined,
     presetLabel: preset.label,
+    configDir: preset.configDir || undefined,
   };
 }
 
@@ -1272,8 +1365,13 @@ async function launchPreset(
     );
   }
 
-  await startNewSession(store, { projectPath: preset.cwd, terminalName, launch }, onUpdate, terminalSessionMap);
-  return true;
+  await startNewSession(
+    store,
+    { projectPath: preset.cwd, terminalName, launch, ask: !opts.quiet, configKey: `preset:${preset.label}` },
+    onUpdate,
+    terminalSessionMap,
+  );
+  return vscode.window.terminals.some((t) => t.name === terminalName);
 }
 
 /** Launch presets marked autoLaunch (after auto-restore, trusted workspaces only) */
@@ -1805,13 +1903,15 @@ async function showQuickPick(
     case "continue": {
       const config = vscode.workspace.getConfiguration("claudeResurrect");
       const action = config.get<ResumeDialogAction>("resumeDialogAction", "summary");
+      const runConfigDir = await chooseConfigDir(store, { keys: ["new"], ask: true, what: "continue" });
+      if (runConfigDir === null) break;
       const terminal = vscode.window.createTerminal({
         name: "TS Recall: continue",
         cwd: projectPath,
           });
       executeClaudeCommand(
         terminal,
-        buildLaunchCommand({ mode: { kind: "continue" }, cwd: projectPath }),
+        buildLaunchCommand({ mode: { kind: "continue" }, cwd: projectPath, runConfigDir }),
         { action, isAutoRestore: false },
       );
       terminal.show();

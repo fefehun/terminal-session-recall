@@ -318,3 +318,19 @@ export function identifyRunningSessions(
   for (const [pid, id] of byPid) bySession.set(id, [...(bySession.get(id) ?? []), pid]);
   return { bySession, byPid, unidentified, activityBySession };
 }
+
+/**
+ * Value of an environment variable of a process (/proc/<pid>/environ — the environment it was STARTED with).
+ * null = not set; undefined = not readable (gone, or another user's process).
+ */
+export function readProcessEnv(pid: number, name: string, procRoot = "/proc"): string | null | undefined {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(path.join(procRoot, String(pid), "environ"), "utf-8");
+  } catch {
+    return undefined;
+  }
+  const prefix = `${name}=`;
+  const entry = raw.split("\0").find((e) => e.startsWith(prefix));
+  return entry === undefined ? null : entry.slice(prefix.length);
+}

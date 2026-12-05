@@ -63,6 +63,7 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
 | `restore-plan.ts` | indításkori döntés: bind (azonos shell-PID) / skip / restore — tiszta | ✅ |
 | `session-order.ts` | Live sorrend: megnyitási sorrend / kézi (drag & drop), restore sorrend — tiszta | ✅ |
 | `session-activity.ts` | futó munkamenet állapota (dolgozik / vár rád) a nyilvántartás `status` mezőjéből — tiszta | ✅ |
+| `config-dir-choice.ts` | indítási konfigurációs mappa (előfizetés): fix > utolsó > alapértelmezett, `CLAUDE_CONFIG_DIR` csak nem alapértelmezettnél — tiszta | ✅ |
 | `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
 | `normalize-path.ts` | útvonal-normalizálás, `isSameOrSubPath` | ✅ |
 
@@ -89,6 +90,8 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
     Futó munkamenet elleni védelem a `resumeSession`-ben van — új indítási útvonal is azon menjen át.
 10. **Munkamenetfájlok olvasása:** soha ne olvasd be egészben (1 GB+ is előfordul) — `claude-dir.ts` darabolt
     olvasói (eleje: első prompt, vége: címek). Adopt: soha ne „legutóbb módosult fájl” alapján válassz.
+10b. **Konfigurációs mappa indításkor (XVII):** minden indítás a `chooseConfigDir`-en megy át (új indítási útvonal is);
+    az alapértelmezett mappa **soha** nem kap `CLAUDE_CONFIG_DIR`-t (más `.claude.json` → más bejelentkezés).
 11. **CLI-függés:** ha a CLI formátumára/kapcsolójára építesz, vedd fel a `docs/cli-compatibility.md`
    táblázatába és írj hozzá contract tesztet (`src/cli-contract.test.ts`, `src/__fixtures__/cli-<ver>/`).
 

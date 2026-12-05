@@ -14,9 +14,12 @@ interface Api {
   getSessionTree(): Promise<readonly GroupModel[]>;
   reorderLive(moved: readonly string[], target: string | undefined): Promise<void>;
   getLiveOrder(): { manual: boolean; ids: readonly string[] };
+  getLastConfigDir(key: string): string | undefined;
 }
-interface FakeRecord { argv: string[]; cwd: string; pid: number }
-interface State { newSessionId?: string; closedSessionId?: string; exitedSessionId?: string; manualCreatedAt?: number }
+interface FakeRecord { argv: string[]; cwd: string; pid: number; configDir?: string | null }
+interface State {
+  newSessionId?: string; closedSessionId?: string; exitedSessionId?: string; manualCreatedAt?: number; alterPresetId?: string;
+}
 
 const env = (k: string): string => {
   const v = process.env[k];
@@ -468,6 +471,37 @@ if (PHASE === "1") {
     term.dispose(); // closed by the user → inactive, phase 2 does not restore it
     await waitFor("inactive after close", () => mapping(m.sessionId)?.status === "inactive");
   });
+
+  const alterDir = (): string =>
+    vscode.workspace.getConfiguration("claudeResurrect").inspect<string[]>("claudeConfigDirs")!.globalValue![1];
+
+  test("config dir (2.7.0): a preset with a fixed config dir launches with CLAUDE_CONFIG_DIR and is remembered", async () => {
+    const before = new Set(api.getMappings().map((m) => m.sessionId));
+    await vscode.commands.executeCommand("claudeResurrect.launchPreset", "Alter preset");
+    const m = await waitFor("alter preset mapping", () => api.getMappings().find((x) => !before.has(x.sessionId)));
+    const rec = await waitFor("fake claude ran", () => readLog().find((r) => r.argv[0] === "--session-id" && r.argv[1] === m.sessionId));
+    assert.equal(rec.configDir, alterDir(), "launched with CLAUDE_CONFIG_DIR=<alter>");
+    assert.equal(api.getLastConfigDir(m.sessionId), alterDir());
+    assert.equal(api.getLastConfigDir("preset:Alter preset"), alterDir());
+    const live = await waitForTreeItem("alter preset in Live", "live", (i) => i.mapping?.sessionId === m.sessionId);
+    assert.match(live.description, /\.claude-alter/);
+    assert.match(live.tooltip, /Config dir/);
+    saveState({ alterPresetId: m.sessionId });
+  });
+
+  test("config dir (2.7.0): a claude started by hand with CLAUDE_CONFIG_DIR is learned from its environment", async () => {
+    const id = "abcdabcd-1111-4222-8333-444455556666";
+    const term = vscode.window.createTerminal({ name: "manual alter", cwd: WORKSPACE });
+    term.sendText(`CLAUDE_CONFIG_DIR=${alterDir()} ${FAKE} --session-id ${id}`);
+    await waitFor("manual alter claude running", () => readLog().find((r) => r.argv[1] === id));
+    const end = Date.now() + 20_000;
+    while (api.getLastConfigDir(id) !== alterDir()) {
+      if (Date.now() > end) throw new Error("timeout waiting for: config dir learned");
+      await refreshTree(); // builds the tree → identifies running claudes → reads their environment
+      await sleep(500);
+    }
+    term.dispose();
+  });
 }
 
 if (PHASE === "2") {
@@ -491,6 +525,13 @@ if (PHASE === "2") {
   test("after restart: the adopted session is restored under its terminal name", async () => {
     await waitFor("adopted restored", () => resumes(ADOPT_ID)[0], 30_000);
     await waitFor("terminal name kept", () => vscode.window.terminals.some((t) => t.name === "manual claude"));
+  });
+
+  test("after restart (2.7.0): the fixed-config-dir preset session is restored with that config dir", async () => {
+    const id = loadState().alterPresetId!;
+    const rec = await waitFor("alter preset restored", () => resumes(id)[0], 30_000);
+    assert.equal(rec.configDir, api.getLastConfigDir(id));
+    assert.match(rec.configDir ?? "", /\.claude-alter$/);
   });
 
   test("after restart: the session closed by the user is NOT restored", async () => {

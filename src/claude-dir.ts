@@ -39,6 +39,11 @@ export function getClaudeDirs(): string[] {
   return configuredDirs.length > 0 ? [...configuredDirs] : [getClaudeDir()];
 }
 
+/** realpath for config-dir comparison (config-dir-choice.ts); throws if missing (callers fall back) */
+export function realConfigDirPath(p: string): string {
+  return fs.realpathSync(p);
+}
+
 function realpathOrUndefined(p: string): string | undefined {
   try {
     return fs.realpathSync(p);

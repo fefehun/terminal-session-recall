@@ -107,9 +107,12 @@ export interface TreeInputs {
   readonly homeDir?: string;
   /** What a running session is doing (CLI registry, verified process); undefined = unknown */
   readonly activityOf?: (sessionId: string) => SessionActivity | undefined;
+  /** Config dir the session last ran with (only with ≥ 2 claudeConfigDirs); undefined = unknown / feature off */
+  readonly configDirOf?: (sessionId: string) => { readonly dir: string; readonly isDefault: boolean } | undefined;
 }
 
 const short = (id: string): string => id.slice(0, 8);
+const configDirShort = (dir: string): string => dir.replace(/\/+$/, "").split("/").pop() || dir;
 const md = (s: string): string => s.replace(/([\\`*_{}[\]()#+\-.!|<>])/g, "\\$1");
 
 export function originTag(m: SessionMapping): "adopted" | "preset" | "launched" {
@@ -139,13 +142,16 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
       const tag = originTag(m);
       const user = m.launch?.userName ? `[${m.launch.userName}]` : "";
       const activity = hasTerminal ? input.activityOf?.(m.sessionId) : undefined;
+      const configDir = input.configDirOf?.(m.sessionId);
       return {
         id: `live:${m.sessionId}`,
         kind: hasTerminal ? "live" : "stale",
         label: m.terminalName,
         description: [
           activity ? activityLabel(activity) : "",
-          tag, user, short(m.sessionId),
+          tag, user,
+          configDir && !configDir.isDefault ? configDirShort(configDir.dir) : "",
+          short(m.sessionId),
           input.isOutsideWorkspace?.(m) ? "outside workspace" : "",
           hasTerminal ? "" : "no terminal",
         ].filter(Boolean).join(" · "),
@@ -155,6 +161,7 @@ export function buildSessionTree(input: TreeInputs): GroupModel[] {
           ["Directory", m.projectPath],
           ["User", m.launch?.userName],
           ["Args", m.launch?.extraArgs?.join(" ")],
+          ["Config dir", configDir ? `${configDir.dir}${configDir.isDefault ? " (default)" : ""}` : undefined],
           ["Preset", preset ? preset.label : "none — use Save as Preset"],
           ["Status", hasTerminal ? "running" : "terminal not found (stale — use Reset Stale Sessions)"],
           ["Activity", activity ? activityDetail(activity, input.now) : undefined],

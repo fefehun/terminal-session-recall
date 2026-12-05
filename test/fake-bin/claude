@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fake Claude CLI for tests. Never talks to the network or ~/.claude.
 // Env:
-//   FAKE_CLAUDE_LOG     append one JSON line per invocation {argv, cwd, uid, pid, answer?}
+//   FAKE_CLAUDE_LOG     append one JSON line per invocation {argv, cwd, uid, pid, configDir, answer?}
 //   FAKE_CLAUDE_DIALOG  "1" → print the resume dialog for --resume and wait for one stdin line
 //   FAKE_CLAUDE_STAY_MS keep running this long (process inspection tests); default 0
 //   argument --fake-exit  exit immediately (simulates the user quitting claude with /exit)
@@ -83,7 +83,10 @@ function writeSession() {
 }
 writeSession();
 
-const record = { argv, cwd: process.cwd(), uid: process.getuid ? process.getuid() : null, pid: process.pid };
+const record = {
+  argv, cwd: process.cwd(), uid: process.getuid ? process.getuid() : null, pid: process.pid,
+  configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+};
 const log = (extra) => {
   if (process.env.FAKE_CLAUDE_LOG) {
     fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ ...record, ...extra }) + "\n");

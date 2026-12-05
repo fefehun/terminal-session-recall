@@ -78,6 +78,20 @@ export function wrapCommand(opts: WrapOptions): string {
   return template.replace(/\{(user|cwd|cmd|script)\}/g, (_m, key: string) => values[key]);
 }
 
+/**
+ * Prefix environment variables: `NAME=value cmd` (POSIX shells; values escaped, names validated).
+ * Placed before wrapCommand, so the variable is also set inside an `su -c` script.
+ */
+export function withEnv(cmd: string, env: Readonly<Record<string, string | undefined>>): string {
+  const parts: string[] = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`invalid environment variable name: ${name}`);
+    parts.push(`${name}=${shellEscape(value)}`);
+  }
+  return parts.length > 0 ? `${parts.join(" ")} ${cmd}` : cmd;
+}
+
 /** `cd <cwd> && <cmd>` — for typing into an existing shell whose directory is not known (reused terminal). */
 export function withCwd(cmd: string, cwd: string): string {
   return `cd ${shellEscape(cwd)} && ${cmd}`;

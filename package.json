@@ -2,7 +2,7 @@
   "name": "terminal-session-recall",
   "displayName": "Terminal Session Recall (fefehun)",
   "description": "Automatically resume Claude Code CLI sessions after VSCode restart",
-  "version": "2.6.2",
+  "version": "2.7.0",
   "publisher": "fefehun",
   "license": "MIT",
   "icon": "art/icon.png",
@@ -202,6 +202,10 @@
               "shellWrapper": {
                 "type": "string",
                 "description": "Wrapper template override (see shellWrapper)"
+              },
+              "configDir": {
+                "type": "string",
+                "description": "Claude config dir (subscription) to launch with — one of claudeConfigDirs. Omit = the one the session last ran with"
               }
             }
           }
@@ -225,7 +229,12 @@
           },
           "default": [],
           "scope": "machine",
-          "markdownDescription": "Claude config directories to READ sessions from, e.g. one per subscription: `[\"/config/.claude\", \"/config/.claude-alter\"]` (`~` allowed). All `history.jsonl` files are merged; session files are looked up in every `projects` folder (a `projects` symlink between these dirs is counted once). Empty = `$CLAUDE_CONFIG_DIR` or `~/.claude`. Only settable in user/remote settings. Does not affect which subscription new sessions are launched with."
+          "markdownDescription": "Claude config directories to READ sessions from, e.g. one per subscription: `[\"/config/.claude\", \"/config/.claude-alter\"]` (`~` allowed). All `history.jsonl` files are merged; session files are looked up in every `projects` folder (a `projects` symlink between these dirs is counted once). Empty = `$CLAUDE_CONFIG_DIR` or `~/.claude`. Only settable in user/remote settings. With two or more dirs, every session remembers the dir it last ran with; launches use it (`CLAUDE_CONFIG_DIR`, not set for the default dir) and manual launches let you pick another one (see `askConfigDirOnLaunch`)."
+        },
+        "claudeResurrect.askConfigDirOnLaunch": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "With two or more `claudeConfigDirs`: ask which config dir (subscription) to use on manual launches (Resume, New Session, Continue, launching a preset). The dir the session last ran with (or the preset's fixed one) is preselected. Off = always use that one. Automatic restore / auto-launch never ask."
         }
       }
     },
@@ -421,7 +430,8 @@
         "claudeResurrect.claudeArgs",
         "claudeResurrect.userName",
         "claudeResurrect.shellWrapper",
-        "claudeResurrect.sessionPresets"
+        "claudeResurrect.sessionPresets",
+        "claudeResurrect.claudeConfigDirs"
       ]
     }
   }

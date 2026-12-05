@@ -25,6 +25,12 @@ describe("sanitizePresets", () => {
     expect(out).toEqual([{ label: "API", cwd: "/w/api", args: ["--model", "opus"] }]);
   });
 
+  it("keeps configDir (fixed subscription) when a non-empty string", () => {
+    expect(sanitizePresets([{ label: "a", cwd: "/", configDir: " /c/.claude-alter " }])[0].configDir).toBe("/c/.claude-alter");
+    expect(sanitizePresets([{ label: "a", cwd: "/", configDir: "" }])[0]).toEqual({ label: "a", cwd: "/" });
+    expect(sanitizePresets([{ label: "a", cwd: "/", configDir: 5 }])[0]).toEqual({ label: "a", cwd: "/" });
+  });
+
   it("keeps autoLaunch only when strictly true", () => {
     expect(sanitizePresets([{ label: "a", cwd: "/", autoLaunch: true }])[0].autoLaunch).toBe(true);
   });

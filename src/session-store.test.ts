@@ -440,3 +440,28 @@ describe("SessionStore live order", () => {
     expect(store.getLiveOrder()).toEqual({ manual: true, ids: ["x"] });
   });
 });
+
+describe("SessionStore last config dir (XVII)", () => {
+  it("remembers per key, persists only on change, loads and validates the persisted map", async () => {
+    const writes: [string, unknown][] = [];
+    const store = new SessionStore([], (k, v) => { writes.push([k, v]); return Promise.resolve(); }, undefined,
+      { s1: "/c/.claude", bad: 3, "": "" });
+    expect(store.getLastConfigDir("s1")).toBe("/c/.claude");
+    expect(store.getLastConfigDir("bad")).toBeUndefined();
+    await store.setLastConfigDir("s1", "/c/.claude");
+    expect(writes).toEqual([]);
+    await store.setLastConfigDir("s1", "/c/.claude-alter");
+    await store.setLastConfigDir("preset:API", "/c/.claude-alter");
+    expect(writes.map(([k]) => k)).toEqual(["claudeResurrectConfigDirs", "claudeResurrectConfigDirs"]);
+    expect(writes[1][1]).toEqual({ s1: "/c/.claude-alter", "preset:API": "/c/.claude-alter" });
+  });
+
+  it("fromState reads the config dir key", () => {
+    const data: Record<string, unknown> = { claudeResurrectConfigDirs: { s: "/d" } };
+    const store = SessionStore.fromState({
+      get: <T>(k: string, d: T): T => (k in data ? (data[k] as T) : d),
+      update: () => Promise.resolve(),
+    });
+    expect(store.getLastConfigDir("s")).toBe("/d");
+  });
+});

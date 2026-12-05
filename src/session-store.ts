@@ -5,6 +5,15 @@ import { EMPTY_ORDER, parseLiveOrder, sameOrder, type LiveOrder } from "./sessio
 
 const STORAGE_KEY = "claudeResurrectMappings";
 const ORDER_KEY = "claudeResurrectLiveOrder";
+const CONFIG_DIRS_KEY = "claudeResurrectConfigDirs";
+
+/** Parse the persisted "last config dir" map (untrusted shape) */
+function parseConfigDirs(v: unknown): Record<string, string> {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, d] of Object.entries(v as Record<string, unknown>)) if (typeof d === "string" && d) out[k] = d;
+  return out;
+}
 
 /**
  * In-memory session store backed by a persistence callback.
@@ -15,13 +24,17 @@ export class SessionStore {
   private readonly persist: (key: string, value: unknown) => Thenable<void>;
   private readonly listeners = new Set<() => void>();
   private liveOrder: LiveOrder;
+  /** session id / "preset:<label>" / "new" → config dir it last ran with (XVII) */
+  private configDirs: Record<string, string>;
 
   constructor(
     initial: SessionMapping[],
     persist: (key: string, value: unknown) => Thenable<void>,
     initialOrder: unknown = EMPTY_ORDER,
+    initialConfigDirs: unknown = {},
   ) {
     this.liveOrder = parseLiveOrder(initialOrder);
+    this.configDirs = parseConfigDirs(initialConfigDirs);
     // Migrate legacy entries that lack a status field
     this.mappings = initial.map((m) => ({
       ...m,
@@ -52,7 +65,21 @@ export class SessionStore {
     update(key: string, value: unknown): Thenable<void>;
   }): SessionStore {
     const saved = state.get<SessionMapping[]>(STORAGE_KEY, []);
-    return new SessionStore(saved, (k, v) => state.update(k, v), state.get<unknown>(ORDER_KEY, EMPTY_ORDER));
+    return new SessionStore(
+      saved, (k, v) => state.update(k, v), state.get<unknown>(ORDER_KEY, EMPTY_ORDER), state.get<unknown>(CONFIG_DIRS_KEY, {}),
+    );
+  }
+
+  /** Config dir the session (or "preset:<label>" / "new") last ran with */
+  getLastConfigDir(key: string): string | undefined {
+    return this.configDirs[key];
+  }
+
+  /** Remember the config dir; no-op (no event) if unchanged */
+  async setLastConfigDir(key: string, dir: string): Promise<void> {
+    if (!key || !dir || this.configDirs[key] === dir) return;
+    this.configDirs = { ...this.configDirs, [key]: dir };
+    await this.persist(CONFIG_DIRS_KEY, this.configDirs);
   }
 
   /** Saved order of the Live group (see session-order.ts) */

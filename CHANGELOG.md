@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.7.0 (fefehun)
+
+- Add: **launch with a chosen subscription (config dir)** — with two or more `claudeConfigDirs`:
+  - every session remembers the config dir it last ran with: recorded when the extension launches it and learned
+    from any running claude's `CLAUDE_CONFIG_DIR` (manual / adopted, Linux `/proc/<pid>/environ`)
+  - manual launches (Resume, New Session, Continue, launching a preset) ask which dir to use, the last used (or the
+    preset's fixed one) preselected — Enter keeps it; `claudeResurrect.askConfigDirOnLaunch: false` never asks
+  - auto-restore uses the last used dir; presets have a **Config dir** setting (Manage Presets column / `configDir`):
+    *Last used* (default) or a fixed dir — also for auto-launch
+  - the default dir is launched without `CLAUDE_CONFIG_DIR` (setting it to `~/.claude` would switch to another
+    `.claude.json` login), other dirs with `CLAUDE_CONFIG_DIR=<dir>` (also inside a `userName` wrapper)
+  - Live shows the dir: tooltip "Config dir", non-default dir in the row
+- `claudeConfigDirs` now affects launch commands → restricted in untrusted workspaces
+
 ## 2.6.2 (fefehun)
 
 - CI: the `isProcessAlive` tests get a 30 s timeout on Windows — each check spawns `powershell.exe`, which on GitHub

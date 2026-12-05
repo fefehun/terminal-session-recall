@@ -20,6 +20,7 @@ export function sanitizePresets(value: unknown): SessionPreset[] {
     const terminalName = str("terminalName");
     const userName = str("userName");
     const shellWrapper = str("shellWrapper");
+    const configDir = str("configDir");
     out.push({
       label: r.label.trim(),
       cwd: r.cwd.trim(),
@@ -29,6 +30,7 @@ export function sanitizePresets(value: unknown): SessionPreset[] {
       ...(r.autoLaunch === true ? { autoLaunch: true } : {}),
       ...(userName ? { userName } : {}),
       ...(shellWrapper ? { shellWrapper } : {}),
+      ...(configDir ? { configDir } : {}),
     });
   }
   return out;

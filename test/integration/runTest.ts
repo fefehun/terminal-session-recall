@@ -113,7 +113,11 @@ async function main(): Promise<void> {
   // Central (user) settings: read both config dirs
   fs.mkdirSync(path.join(userData, "User"), { recursive: true });
   fs.writeFileSync(path.join(userData, "User", "settings.json"),
-    JSON.stringify({ "claudeResurrect.claudeConfigDirs": [claudeDir, alterDir] }, null, 2));
+    JSON.stringify({
+      "claudeResurrect.claudeConfigDirs": [claudeDir, alterDir],
+      // no config dir picker in tests (it would block); the last used / preset dir is used (XVII)
+      "claudeResurrect.askConfigDirOnLaunch": false,
+    }, null, 2));
 
   const writeSettings = (log: string): void => {
     const termEnv = {
@@ -131,6 +135,7 @@ async function main(): Promise<void> {
       "claudeResurrect.sessionPresets": [
         { label: "API preset", cwd: apiDir, sessionId: PRESET_ID, args: ["--model", "sonnet"], autoLaunch: true },
         { label: "Quick exit", cwd: workspace, args: ["--fake-exit"] },
+        { label: "Alter preset", cwd: workspace, configDir: alterDir },
       ],
       ...prev,
       "claudeResurrect.claudePath": FAKE_CLAUDE,

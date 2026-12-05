@@ -15,6 +15,7 @@ import {
   listClaudeProcesses,
   parseStatStartTime,
   identifyRunningSessions,
+  readProcessEnv,
 } from "./process-inspector";
 
 const ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -83,6 +84,14 @@ describe.runIf(process.platform !== "win32")("inspectClaudeProcess with fake pro
   it("finds claude grandchild with cwd and session id", () => {
     const info = inspectClaudeProcess(100, root);
     expect(info).toEqual({ pid: 300, cwd: "/work/app", userName: undefined, sessionId: ID, launch: { kind: "id", sessionId: ID } });
+  });
+
+  it("readProcessEnv: value / not set (null) / unreadable (undefined)", () => {
+    fs.writeFileSync(path.join(root, "600", "environ"), "HOME=/h\0CLAUDE_CONFIG_DIR=/c/.claude-alter\0X=1\0");
+    fs.writeFileSync(path.join(root, "700", "environ"), "HOME=/h\0CLAUDE_CONFIG_DIRX=no\0");
+    expect(readProcessEnv(600, "CLAUDE_CONFIG_DIR", root)).toBe("/c/.claude-alter");
+    expect(readProcessEnv(700, "CLAUDE_CONFIG_DIR", root)).toBeNull();
+    expect(readProcessEnv(4242, "CLAUDE_CONFIG_DIR", root)).toBeUndefined();
   });
 
   it("isIdleShell: existing shell without children only", () => {

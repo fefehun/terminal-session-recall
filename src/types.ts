@@ -24,6 +24,8 @@ export interface LaunchParams {
   readonly renamed?: boolean;
   /** Started outside the extension and adopted */
   readonly adopted?: boolean;
+  /** Fixed config dir (from a preset); undefined = the one the session last ran with (XVII) */
+  readonly configDir?: string;
 }
 
 /** Entry from ~/.claude/history.jsonl */
@@ -45,4 +47,6 @@ export interface SessionPreset {
   readonly autoLaunch?: boolean;
   readonly userName?: string;
   readonly shellWrapper?: string;
+  /** Config dir (subscription) to launch with; undefined = the one it last ran with (default) */
+  readonly configDir?: string;
 }

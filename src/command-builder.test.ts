@@ -10,6 +10,7 @@ import {
   prefixedName,
   splitArgs,
   withCwd,
+  withEnv,
   DEFAULT_SHELL_WRAPPER,
 } from "./command-builder";
 
@@ -141,6 +142,24 @@ describe.runIf(process.platform !== "win32")("withCwd (reused terminal)", () => 
   it("does not run the command if the directory is missing", () => {
     expect(() => execFileSync("sh", ["-c", withCwd("echo ran", "/nonexistent/tsr")], { encoding: "utf-8", stdio: "pipe" }))
       .toThrow();
+  });
+});
+
+describe("withEnv (config dir per launch, XVII)", () => {
+  it("prefixes escaped variables; undefined values are skipped; bad names rejected", () => {
+    expect(withEnv("claude", { CLAUDE_CONFIG_DIR: "/home/u/.claude-alter" })).toBe("CLAUDE_CONFIG_DIR=/home/u/.claude-alter claude");
+    expect(withEnv("claude", { CLAUDE_CONFIG_DIR: undefined })).toBe("claude");
+    expect(() => withEnv("claude", { "A;rm": "x" })).toThrow();
+  });
+
+  it.runIf(process.platform !== "win32")("the variable reaches the command, also inside the su-style {script} wrapper — real shell", () => {
+    const dir = "/tmp/tsr dir 'q' $(echo no)";
+    // the child process reads its environment (like claude does)
+    const cmd = withEnv(`sh -c ${shellEscape('printf %s "$CLAUDE_CONFIG_DIR"')}`, { CLAUDE_CONFIG_DIR: dir });
+    expect(execFileSync("sh", ["-c", cmd], { encoding: "utf-8" })).toBe(dir);
+    // like `su - u -c {script}`: here `sh -c {script}` — the env prefix is part of the single escaped word
+    const wrapped = wrapCommand({ cmd, cwd: "/", userName: "x", shellWrapper: "sh -c {script}" });
+    expect(execFileSync("sh", ["-c", wrapped], { encoding: "utf-8" })).toBe(dir);
   });
 });
 

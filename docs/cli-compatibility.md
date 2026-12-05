@@ -31,6 +31,7 @@ A CLI auto-update-et érdemes kikapcsolni, és tudatosan frissíteni (pl. `claud
 | 7 | Session JSONL: felső szintű `permissionMode` (`bypassPermissions`) | `parseLaunchHints` (adopt) | Adopt nem viszi át a `--dangerously-skip-permissions`-t |
 | 8 | Resume párbeszéd szövege: `Resume from summary` (CLI ≥ 2.1.90) | `extension.ts` `RESUME_DIALOG_PATTERN` | Nagy munkamenet resume-nál a dialógus kézi választást vár |
 | 9 | A CLI folyamat neve `claude` (natív) vagy `node …/@anthropic-ai/claude-code/…` | `process-inspector.ts` `isClaudeArgv` | Adopt procfs-detektálás nem talál semmit (van fallback) |
+| 10 | `CLAUDE_CONFIG_DIR` környezeti változó: a megadott mappát használja (beállítás, `.claude.json`, előzmények); nélküle `~/.claude` + `~/.claude.json` (ellenőrizve 2.1.336, élő folyamatok `environ`-ja) | `config-dir-choice.ts`, `buildLaunchCommand`, `learnConfigDirs` | Rossz előfizetéssel indul / a megjegyzett mappa téves |
 
 ## Több konfigurációs mappa (2.3.0)
 
