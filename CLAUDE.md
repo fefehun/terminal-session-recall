@@ -64,6 +64,7 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
 | `session-order.ts` | Live sorrend: megnyitási sorrend / kézi (drag & drop), restore sorrend — tiszta | ✅ |
 | `session-activity.ts` | futó munkamenet állapota (dolgozik / vár rád) a nyilvántartás `status` mezőjéből — tiszta | ✅ |
 | `config-dir-choice.ts` | indítási konfigurációs mappa (előfizetés): fix > utolsó > alapértelmezett, `CLAUDE_CONFIG_DIR` csak nem alapértelmezettnél — tiszta | ✅ |
+| `env-vars.ts` | indítási env változók: ellenőrzés, `NÉV=érték` szöveg, globális + preset összefésülés — tiszta | ✅ |
 | `process-check.ts` | PID + indulási idő alapú élő-ellenőrzés | ✅ |
 | `normalize-path.ts` | útvonal-normalizálás, `isSameOrSubPath` | ✅ |
 
@@ -92,6 +93,8 @@ Tervezés: minden nagyobb fejlesztés terve és naplója a `docs/planning/ÉÉÉ
     olvasói (eleje: első prompt, vége: címek). Adopt: soha ne „legutóbb módosult fájl” alapján válassz.
 10b. **Konfigurációs mappa indításkor (XVII):** minden indítás a `chooseConfigDir`-en megy át (új indítási útvonal is);
     az alapértelmezett mappa **soha** nem kap `CLAUDE_CONFIG_DIR`-t (más `.claude.json` → más bejelentkezés).
+    Env változók (XX): globális `claudeResurrect.env` + preset `env` → `buildLaunchCommand` fésüli össze (`env-vars.ts`);
+    a `CLAUDE_CONFIG_DIR` ott tiltott, csak a Config dir választás állíthatja.
 11. **CLI-függés:** ha a CLI formátumára/kapcsolójára építesz, vedd fel a `docs/cli-compatibility.md`
    táblázatába és írj hozzá contract tesztet (`src/cli-contract.test.ts`, `src/__fixtures__/cli-<ver>/`).
 

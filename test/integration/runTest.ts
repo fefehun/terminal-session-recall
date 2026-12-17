@@ -136,9 +136,12 @@ async function main(): Promise<void> {
         { label: "API preset", cwd: apiDir, sessionId: PRESET_ID, args: ["--model", "sonnet"], autoLaunch: true },
         { label: "Quick exit", cwd: workspace, args: ["--fake-exit"] },
         { label: "Alter preset", cwd: workspace, configDir: alterDir },
+        { label: "Env preset", cwd: workspace, env: { TSR_ENV_SHARED: "preset", TSR_ENV_PRESET: "p" } },
       ],
       ...prev,
       "claudeResurrect.claudePath": FAKE_CLAUDE,
+      // XX: global env for every launch (a preset's env overrides the same name)
+      "claudeResurrect.env": { TSR_ENV_GLOBAL: "g", TSR_ENV_SHARED: "global" },
       "terminal.integrated.env.linux": termEnv,
       "terminal.integrated.defaultProfile.linux": "bash",
       "terminal.integrated.profiles.linux": { bash: { path: "/bin/bash" } },

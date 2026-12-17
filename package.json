@@ -2,7 +2,7 @@
   "name": "terminal-session-recall",
   "displayName": "Terminal Session Recall (fefehun)",
   "description": "Automatically resume Claude Code CLI sessions after VSCode restart",
-  "version": "2.7.2",
+  "version": "2.8.0",
   "publisher": "fefehun",
   "license": "MIT",
   "icon": "art/icon.png",
@@ -203,6 +203,13 @@
                 "type": "string",
                 "description": "Wrapper template override (see shellWrapper)"
               },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables for this preset (NAME → value), merged over claudeResurrect.env — plain text, not for secrets"
+              },
               "configDir": {
                 "type": "string",
                 "description": "Claude config dir (subscription) to launch with — one of claudeConfigDirs. Omit = the one the session last ran with"
@@ -230,6 +237,14 @@
           "default": [],
           "scope": "machine",
           "markdownDescription": "Claude config directories to READ sessions from, e.g. one per subscription: `[\"/config/.claude\", \"/config/.claude-alter\"]` (`~` allowed). All `history.jsonl` files are merged; session files are looked up in every `projects` folder (a `projects` symlink between these dirs is counted once). Empty = `$CLAUDE_CONFIG_DIR` or `~/.claude`. Only settable in user/remote settings. With two or more dirs, every session remembers the dir it last ran with; launches use it (`CLAUDE_CONFIG_DIR`, not set for the default dir) and manual launches let you pick another one (see `askConfigDirOnLaunch`)."
+        },
+        "claudeResurrect.env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "markdownDescription": "Environment variables for EVERY launch by the extension (New Session, Resume, Continue, auto-restore, presets), e.g. `{ \"DISABLE_TELEMETRY\": \"1\" }`. A preset's `env` overrides the same name. Sent as `NAME=value` before the command (also inside the `userName` wrapper; not on Windows). `CLAUDE_CONFIG_DIR` is not allowed (use the config dir choice). Plain text — not for secrets."
         },
         "claudeResurrect.askConfigDirOnLaunch": {
           "type": "boolean",
@@ -431,7 +446,8 @@
         "claudeResurrect.userName",
         "claudeResurrect.shellWrapper",
         "claudeResurrect.sessionPresets",
-        "claudeResurrect.claudeConfigDirs"
+        "claudeResurrect.claudeConfigDirs",
+        "claudeResurrect.env"
       ]
     }
   }

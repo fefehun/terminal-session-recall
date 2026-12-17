@@ -3,6 +3,7 @@ import * as crypto from "node:crypto";
 import type { SessionPreset } from "./types";
 import { getClaudeDirs, isValidSessionId, lookupSessionFileSize } from "./claude-dir";
 import { sanitizePresets } from "./preset-utils";
+import { formatEnvText, parseEnvText, sanitizeEnv } from "./env-vars";
 import { DEFAULT_SHELL_WRAPPER, splitArgs } from "./command-builder";
 
 /** Singleton panel instance */
@@ -73,6 +74,11 @@ export function openPresetsPanel(
         await config.update("claudeArgs", splitArgs(msg.value), vscode.ConfigurationTarget.Workspace);
         break;
       }
+      case "saveGlobalEnv": {
+        const config = vscode.workspace.getConfiguration("claudeResurrect");
+        await config.update("env", parseEnvText(msg.value), vscode.ConfigurationTarget.Workspace);
+        break;
+      }
       case "saveGlobalShellWrapper": {
         const config = vscode.workspace.getConfiguration("claudeResurrect");
         await config.update("shellWrapper", msg.value, vscode.ConfigurationTarget.Workspace);
@@ -108,7 +114,8 @@ export function openPresetsPanel(
       e.affectsConfiguration("claudeResurrect.sessionPresets") ||
       e.affectsConfiguration("claudeResurrect.userName") ||
       e.affectsConfiguration("claudeResurrect.claudeArgs") ||
-      e.affectsConfiguration("claudeResurrect.shellWrapper")
+      e.affectsConfiguration("claudeResurrect.shellWrapper") ||
+      e.affectsConfiguration("claudeResurrect.env")
     )) {
       sendPresets(currentPanel);
     }
@@ -158,11 +165,17 @@ interface SaveGlobalShellWrapperMessage {
   value: string;
 }
 
+interface SaveGlobalEnvMessage {
+  type: "saveGlobalEnv";
+  /** NAME=value lines (parsed + validated by parseEnvText) */
+  value: string;
+}
+
 interface ReadyMessage {
   type: "ready";
 }
 
-type WebviewMessage = ReadyMessage | SaveMessage | RemoveMessage | LaunchMessage | PickFolderMessage | SaveGlobalUserNameMessage | SaveGlobalClaudeArgsMessage | SaveGlobalShellWrapperMessage;
+type WebviewMessage = ReadyMessage | SaveMessage | RemoveMessage | LaunchMessage | PickFolderMessage | SaveGlobalUserNameMessage | SaveGlobalClaudeArgsMessage | SaveGlobalShellWrapperMessage | SaveGlobalEnvMessage;
 
 /** Shape-check messages coming from the webview (never trust them blindly) */
 function parseMessage(raw: unknown): WebviewMessage | undefined {
@@ -184,6 +197,7 @@ function parseMessage(raw: unknown): WebviewMessage | undefined {
     case "saveGlobalUserName":
     case "saveGlobalClaudeArgs":
     case "saveGlobalShellWrapper":
+    case "saveGlobalEnv":
       return typeof m.value === "string" ? { type: m.type, value: m.value } : undefined;
     default:
       return undefined;
@@ -203,6 +217,7 @@ function sendPresets(panel: vscode.WebviewPanel): void {
     _sessionExists: p.sessionId
       ? isValidSessionId(p.sessionId) && lookupSessionFileSize(p.cwd, p.sessionId) > 0
       : true,
+    _envText: formatEnvText(p.env),
   }));
   void panel.webview.postMessage({
     type: "init",
@@ -210,6 +225,7 @@ function sendPresets(panel: vscode.WebviewPanel): void {
     globalUserName: config.get<string>("userName", ""),
     globalClaudeArgs: config.get<string[]>("claudeArgs", []),
     globalShellWrapper: config.get<string>("shellWrapper", DEFAULT_SHELL_WRAPPER),
+    globalEnv: formatEnvText(sanitizeEnv(config.get<unknown>("env", {}))),
     // XVII: config dir choice only with ≥ 2 claudeConfigDirs
     configDirs: getClaudeDirs().length >= 2 ? getClaudeDirs() : [],
   });
@@ -322,6 +338,21 @@ export function getWebviewHtml(_webview?: vscode.Webview): string {
     .session-cell input { flex: 1; min-width: 0; }
     tr.details td { border-bottom: 1px solid var(--vscode-widget-border, #333); background: var(--vscode-sideBar-background, transparent); }
     .details-grid { display: grid; grid-template-columns: max-content 1fr; gap: 4px 8px; align-items: center; padding: 4px 0; max-width: 700px; }
+    textarea {
+      width: 100%;
+      min-height: 3.2em;
+      resize: vertical;
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: var(--vscode-editor-font-size, 12px);
+      color: var(--vscode-input-foreground);
+      background: var(--vscode-input-background);
+      border: 1px solid var(--vscode-input-border, transparent);
+      padding: 3px 6px;
+      border-radius: 2px;
+    }
+    textarea:focus { outline: none; border-color: var(--vscode-focusBorder); }
+    .warn-note { font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+    .global-field textarea { flex: 1; max-width: 400px; }
     .details-grid label { font-size: 0.9em; color: var(--vscode-descriptionForeground); }
     button.icon-btn.toggle { font-size: 12px; padding: 2px 4px; }
 
@@ -418,6 +449,11 @@ export function getWebviewHtml(_webview?: vscode.Webview): string {
       <input type="text" id="global-claudeArgs" placeholder="Global CLI args (e.g. --model opus)">
     </div>
     <div class="global-field">
+      <label>Env:</label>
+      <textarea id="global-env" rows="2" placeholder="NAME=value per line — every launch; a preset's Env overrides"></textarea>
+      <span class="warn-note">plain text — no secrets</span>
+    </div>
+    <div class="global-field">
       <label>Shell Wrapper:</label>
       <input type="text" id="global-shellWrapper" placeholder="su - {user} -c {script}">
     </div>
@@ -436,6 +472,9 @@ export function getWebviewHtml(_webview?: vscode.Webview): string {
     let globalClaudeArgs = [];
     let globalShellWrapper = '';
     let configDirs = [];
+    let globalEnv = '';
+    // newline without a backslash (this script lives in a TS template literal — see 2.7.1)
+    const NL = String.fromCharCode(10);
 
     // Column layout (percentages, each set sums to 100 — checked by preset-webview.test.ts)
     const COLS_BASE = [['toggle', 3], ['label', 22], ['cwd', 34], ['session', 12], ['args', 15], ['auto', 4], ['actions', 10]];
@@ -477,6 +516,9 @@ export function getWebviewHtml(_webview?: vscode.Webview): string {
         const hints = [];
         if (p.terminalName && p.terminalName !== p.label) hints.push('terminal: ' + p.terminalName);
         if (p.userName) hints.push('[' + p.userName + ']');
+        const envText = typeof p.env === 'string' ? p.env : (p._envText || '');
+        const envCount = envText.split(NL).filter(function(l) { return l.indexOf('=') > 0; }).length;
+        if (envCount > 0) hints.push('env: ' + envCount);
 
         html += '<tr>';
         for (const c of cols) {
@@ -525,6 +567,7 @@ export function getWebviewHtml(_webview?: vscode.Webview): string {
           html += '<label>User</label>' + attr(i, 'userName', p.userName, globalUserName || 'current user (global setting)');
           html += '<label>Terminal name</label>' + attr(i, 'terminalName', p.terminalName, p.label || 'same as label');
           html += '<label>Shell wrapper</label>' + attr(i, 'shellWrapper', p.shellWrapper, globalShellWrapper || 'global setting');
+          html += '<label>Env</label><textarea data-idx="' + i + '" data-field="env" rows="2" placeholder="NAME=value per line (overrides the global Env) — plain text, no secrets">' + esc(envText) + '</textarea>';
           html += '</div></td></tr>';
         }
       }
@@ -548,6 +591,9 @@ export function getWebviewHtml(_webview?: vscode.Webview): string {
         if (p.terminalName) cleaned.terminalName = p.terminalName;
         if (p.autoLaunch) cleaned.autoLaunch = true;
         if (p.configDir) cleaned.configDir = p.configDir;
+        // text from the details row, or the object as loaded (the extension parses + validates both)
+        if (typeof p.env === 'string') { if (p.env.trim()) cleaned.env = p.env; }
+        else if (p.env && Object.keys(p.env).length > 0) cleaned.env = p.env;
         return cleaned;
       });
     }
@@ -650,6 +696,10 @@ export function getWebviewHtml(_webview?: vscode.Webview): string {
     document.getElementById('global-claudeArgs').addEventListener('focusout', function(e) {
       vscode.postMessage({ type: 'saveGlobalClaudeArgs', value: e.target.value });
     });
+    document.getElementById('global-env').addEventListener('change', function(e) {
+      vscode.postMessage({ type: 'saveGlobalEnv', value: e.target.value });
+    });
+
     document.getElementById('global-shellWrapper').addEventListener('change', function(e) {
       vscode.postMessage({ type: 'saveGlobalShellWrapper', value: e.target.value });
     });
@@ -669,6 +719,9 @@ export function getWebviewHtml(_webview?: vscode.Webview): string {
         globalClaudeArgs = msg.globalClaudeArgs || [];
         globalShellWrapper = msg.globalShellWrapper || '';
         configDirs = msg.configDirs || [];
+        globalEnv = msg.globalEnv || '';
+        var envEl = document.getElementById('global-env');
+        if (document.activeElement !== envEl) envEl.value = globalEnv;
         // Update global settings inputs (only if not focused to avoid overwriting user typing)
         var userNameEl = document.getElementById('global-userName');
         if (document.activeElement !== userNameEl) userNameEl.value = globalUserName;

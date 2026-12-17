@@ -26,6 +26,8 @@ export interface LaunchParams {
   readonly adopted?: boolean;
   /** Fixed config dir (from a preset); undefined = the one the session last ran with (XVII) */
   readonly configDir?: string;
+  /** Environment variables of the preset (merged over the global claudeResurrect.env at launch; XX) */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** Entry from ~/.claude/history.jsonl */
@@ -49,4 +51,6 @@ export interface SessionPreset {
   readonly shellWrapper?: string;
   /** Config dir (subscription) to launch with; undefined = the one it last ran with (default) */
   readonly configDir?: string;
+  /** Environment variables for this preset (override the global claudeResurrect.env) */
+  readonly env?: Readonly<Record<string, string>>;
 }

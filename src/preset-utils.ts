@@ -1,4 +1,5 @@
 import type { SessionPreset } from "./types";
+import { sanitizeEnv } from "./env-vars";
 
 /**
  * Validate untrusted preset data (settings.json or webview messages) into clean SessionPresets.
@@ -21,6 +22,7 @@ export function sanitizePresets(value: unknown): SessionPreset[] {
     const userName = str("userName");
     const shellWrapper = str("shellWrapper");
     const configDir = str("configDir");
+    const env = sanitizeEnv(r.env);
     out.push({
       label: r.label.trim(),
       cwd: r.cwd.trim(),
@@ -31,6 +33,7 @@ export function sanitizePresets(value: unknown): SessionPreset[] {
       ...(userName ? { userName } : {}),
       ...(shellWrapper ? { shellWrapper } : {}),
       ...(configDir ? { configDir } : {}),
+      ...(Object.keys(env).length > 0 ? { env } : {}),
     });
   }
   return out;

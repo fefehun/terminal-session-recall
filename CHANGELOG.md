@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.8.0 (fefehun)
+
+- Add: **environment variables for launches** — global `claudeResurrect.env` (every launch: New Session, Resume,
+  Continue, auto-restore, presets) and per-preset `env`; merged with the preset winning on the same name (`NAME=`
+  sets it empty). A session remembers its preset's variables, so restores use them too; the global ones always come
+  from the current setting (like `claudeArgs`)
+- Manage Presets: **Env** in Global Settings and in each preset's details row (`NAME=value` per line), `env: N`
+  hint under the label
+- Sent as `NAME=value` prefixes (escaped; also inside the `userName` wrapper; not on Windows). Invalid names and
+  `CLAUDE_CONFIG_DIR` (config dir choice) are dropped. `claudeResurrect.env` is restricted in untrusted workspaces.
+  Values are plain text (settings file, terminal command, shell history) — not for secrets
+
 ## 2.7.2 (fefehun)
 
 - Fix: **Manage Presets table layout** — the Config dir dropdown overlapped the Auto checkbox (the new column had no

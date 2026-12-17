@@ -16,9 +16,10 @@ interface Api {
   getLiveOrder(): { manual: boolean; ids: readonly string[] };
   getLastConfigDir(key: string): string | undefined;
 }
-interface FakeRecord { argv: string[]; cwd: string; pid: number; configDir?: string | null }
+interface FakeRecord { argv: string[]; cwd: string; pid: number; configDir?: string | null; tsrEnv?: Record<string, string> }
 interface State {
   newSessionId?: string; closedSessionId?: string; exitedSessionId?: string; manualCreatedAt?: number; alterPresetId?: string;
+  envPresetId?: string;
 }
 
 const env = (k: string): string => {
@@ -489,6 +490,17 @@ if (PHASE === "1") {
     saveState({ alterPresetId: m.sessionId });
   });
 
+  test("env (2.8.0): global env reaches every launch; a preset's env is merged over it (preset wins)", async () => {
+    const auto = await waitFor("auto-launched preset", () => resumes(PRESET_ID)[0]);
+    assert.deepEqual(auto.tsrEnv, { TSR_ENV_GLOBAL: "g", TSR_ENV_SHARED: "global" }, "global env on a preset without env");
+    const before = new Set(api.getMappings().map((m) => m.sessionId));
+    await vscode.commands.executeCommand("claudeResurrect.launchPreset", "Env preset");
+    const m = await waitFor("env preset mapping", () => api.getMappings().find((x) => !before.has(x.sessionId)));
+    const rec = await waitFor("env preset ran", () => readLog().find((r) => r.argv[0] === "--session-id" && r.argv[1] === m.sessionId));
+    assert.deepEqual(rec.tsrEnv, { TSR_ENV_GLOBAL: "g", TSR_ENV_SHARED: "preset", TSR_ENV_PRESET: "p" });
+    saveState({ envPresetId: m.sessionId });
+  });
+
   test("config dir (2.7.0): a claude started by hand with CLAUDE_CONFIG_DIR is learned from its environment", async () => {
     const id = "abcdabcd-1111-4222-8333-444455556666";
     const term = vscode.window.createTerminal({ name: "manual alter", cwd: WORKSPACE });
@@ -532,6 +544,11 @@ if (PHASE === "2") {
     const rec = await waitFor("alter preset restored", () => resumes(id)[0], 30_000);
     assert.equal(rec.configDir, api.getLastConfigDir(id));
     assert.match(rec.configDir ?? "", /\.claude-alter$/);
+  });
+
+  test("after restart (2.8.0): the env preset session is restored with the merged env", async () => {
+    const rec = await waitFor("env preset restored", () => resumes(loadState().envPresetId!)[0], 30_000);
+    assert.deepEqual(rec.tsrEnv, { TSR_ENV_GLOBAL: "g", TSR_ENV_SHARED: "preset", TSR_ENV_PRESET: "p" });
   });
 
   test("after restart: the session closed by the user is NOT restored", async () => {

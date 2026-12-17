@@ -43,6 +43,11 @@
   Session, Continue, presets) ask which one, the last used preselected; auto-restore uses it without asking.
   Presets: **Config dir** = *Last used* (default) or a fixed dir. The default dir is launched without
   `CLAUDE_CONFIG_DIR`, any other with `CLAUDE_CONFIG_DIR=<dir>`; Live shows the dir (tooltip, non-default in the row)
+- **Environment variables** — global `claudeResurrect.env` for every launch (New Session, Resume, Continue,
+  auto-restore, presets) plus per-preset `env` (Manage Presets: Global Settings → Env, and the preset's details row),
+  `NAME=value` per line; the preset wins on the same name, `NAME=` sets it empty. Restores reuse the preset's
+  variables. Sent as `NAME=value` before the command (also inside the `userName` wrapper); `CLAUDE_CONFIG_DIR` is
+  reserved for the config dir choice. **Plain text** (settings, terminal command, shell history) — not for secrets
 - **Re-run by hand** — if you quit claude in a tracked terminal and start the same session there again yourself
   (`claude --resume <id>`), the session becomes Live again automatically (Linux)
 - **Never twice** — resuming a session that is already running is refused on every path (sidebar, menu, presets)
@@ -76,6 +81,7 @@ Tested CLI versions: see [docs/cli-compatibility.md](docs/cli-compatibility.md).
 | `claudeResurrect.maxQuickPickSessions` | `20` | Max resumable/completed entries in the menu |
 | `claudeResurrect.claudePath` | `"claude"` | Claude CLI executable |
 | `claudeResurrect.claudeConfigDirs` | `[]` | Claude config dirs (e.g. one per subscription); user settings only. Empty = `$CLAUDE_CONFIG_DIR` / `~/.claude`. With 2+ dirs: sessions remember the dir they last ran with and launch with it |
+| `claudeResurrect.env` | `{}` | Environment variables for every launch (`NAME` → value); a preset's `env` overrides. Plain text — no secrets |
 | `claudeResurrect.askConfigDirOnLaunch` | `true` | With 2+ config dirs: ask which one on manual launches (last used preselected) |
 | `claudeResurrect.claudeArgs` | `[]` | Extra CLI args for every session, one per item (e.g. `["--model", "opus"]`) |
 | `claudeResurrect.userName` | `""` | Run sessions as this system user (via `shellWrapper`) |
@@ -124,7 +130,7 @@ Tests never touch your real `~/.claude`, your running VS Code or a real `claude`
   new terminal is opened next to the revived, empty one).
 - Terminals started by versions before 2.5.2 were not persistent: a Reload Window lost their tabs while `claude`
   kept running unseen. Such processes cannot be re-attached — stop them, then resume the sessions.
-- Config dir per launch: the `CLAUDE_CONFIG_DIR=` prefix needs a POSIX shell (not applied on Windows); a claude run as
+- Config dir and env per launch: the `NAME=value` prefix needs a POSIX shell (not applied on Windows); a claude run as
   another user (`su`) cannot be inspected, so its dir is only known when the extension launched it.
 - Activity (working / waiting) is shown only for sessions whose `claude` process is verified alive (Linux, `/proc`) and
   only as precise as the CLI's registry; it follows the session id, so after `/clear` in the same terminal the

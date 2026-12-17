@@ -163,6 +163,17 @@ describe("withEnv (config dir per launch, XVII)", () => {
   });
 });
 
+describe.runIf(process.platform !== "win32")("withEnv: several variables (global + preset env, XX) — real shell", () => {
+  it("every variable reaches the child, values with spaces/quotes/$() intact, also inside the {script} wrapper", () => {
+    const env = { TSR_A: "plain", TSR_B: "two words 'q' $(echo no)", TSR_C: "" };
+    const child = `sh -c ${shellEscape('printf "%s|%s|%s" "$TSR_A" "$TSR_B" "$TSR_C"')}`;
+    const expected = "plain|two words 'q' $(echo no)|";
+    expect(execFileSync("sh", ["-c", withEnv(child, env)], { encoding: "utf-8" })).toBe(expected);
+    const wrapped = wrapCommand({ cmd: withEnv(child, env), cwd: "/", userName: "x", shellWrapper: "sh -c {script}" });
+    expect(execFileSync("sh", ["-c", wrapped], { encoding: "utf-8" })).toBe(expected);
+  });
+});
+
 describe("prefixedName / splitArgs", () => {
   it("prefixes only when user set", () => {
     expect(prefixedName("T", "bob")).toBe("[bob] T");

@@ -94,4 +94,18 @@ describe("Manage Presets webview", () => {
     expect(html).toContain('data-field="shellWrapper"');
     expect(page.click("toggle", 1)).not.toContain('class="details"');
   });
+
+  it("2.8.0: global Env and the preset's Env (details row); env count hint; edited text is saved for parsing", () => {
+    const page = runPage();
+    const msg = {
+      ...init([]),
+      globalEnv: "DISABLE_TELEMETRY=1",
+      presets: [{ ...PRESETS[0], env: { A: "1", B: "two words" }, _envText: "A=1" + String.fromCharCode(10) + "B=two words" }],
+    };
+    const html = page.post(msg);
+    expect(html).toContain("env: 2");
+    const open = page.click("toggle", 0);
+    expect(open).toContain('data-field="env"');
+    expect(open).toContain("B=two words");
+  });
 });

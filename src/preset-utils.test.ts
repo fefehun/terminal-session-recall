@@ -31,6 +31,12 @@ describe("sanitizePresets", () => {
     expect(sanitizePresets([{ label: "a", cwd: "/", configDir: 5 }])[0]).toEqual({ label: "a", cwd: "/" });
   });
 
+  it("keeps env (object or NAME=value text from the webview), drops invalid / reserved names", () => {
+    expect(sanitizePresets([{ label: "a", cwd: "/", env: { A: "1", "bad name": "x", CLAUDE_CONFIG_DIR: "/c" } }])[0].env).toEqual({ A: "1" });
+    expect(sanitizePresets([{ label: "a", cwd: "/", env: "A=1\nB=two words" }])[0].env).toEqual({ A: "1", B: "two words" });
+    expect(sanitizePresets([{ label: "a", cwd: "/", env: {} }])[0]).toEqual({ label: "a", cwd: "/" });
+  });
+
   it("keeps autoLaunch only when strictly true", () => {
     expect(sanitizePresets([{ label: "a", cwd: "/", autoLaunch: true }])[0].autoLaunch).toBe(true);
   });

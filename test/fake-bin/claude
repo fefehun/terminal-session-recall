@@ -86,6 +86,8 @@ writeSession();
 const record = {
   argv, cwd: process.cwd(), uid: process.getuid ? process.getuid() : null, pid: process.pid,
   configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+  // launch environment variables set by the extension (integration tests use the TSR_ENV_ prefix)
+  tsrEnv: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("TSR_ENV_"))),
 };
 const log = (extra) => {
   if (process.env.FAKE_CLAUDE_LOG) {

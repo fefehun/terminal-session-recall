@@ -44,6 +44,7 @@ import { activityLabel, type SessionActivity } from "./session-activity";
 import { applyDrop, nextSavedOrder, orderLive, sortForRestore, type LiveOrder } from "./session-order";
 import type { LaunchParams, SessionMapping, SessionPreset } from "./types";
 import type { DiscoveredSession } from "./claude-dir";
+import { mergeEnv, sanitizeEnv } from "./env-vars";
 import { buildClaudeCommand, wrapCommand, prefixedName, withCwd, withEnv, DEFAULT_SHELL_WRAPPER } from "./command-builder";
 import {
   configDirEnv, configDirFromEnv, configDirLabel, effectiveConfigDir, matchConfigured, orderChoices, sameDir,
@@ -763,6 +764,11 @@ function getClaudeArgs(): readonly string[] {
   return Array.isArray(v) ? v.filter((a): a is string => typeof a === "string") : [];
 }
 
+/** Global environment variables for every launch (XX); invalid names and CLAUDE_CONFIG_DIR dropped */
+function getGlobalEnv(): Record<string, string> {
+  return sanitizeEnv(cfg().get<unknown>("env", {}));
+}
+
 function getUserName(): string | undefined {
   return cfg().get<string>("userName", "").trim() || undefined;
 }
@@ -809,10 +815,15 @@ function buildLaunchCommand(opts: LaunchOptions): string {
     extraArgs: [...getClaudeArgs(), ...(opts.extraArgs ?? [])],
   });
   const envDir = configDirEnv(opts.runConfigDir, getClaudeDir(), realConfigDirPath);
+  // global env + the preset's (XX), then the config dir (never from the env settings — rule 10b)
+  const env: Record<string, string | undefined> = {
+    ...mergeEnv(getGlobalEnv(), sanitizeEnv(opts.env)),
+    CLAUDE_CONFIG_DIR: envDir,
+  };
   let cmd = claudeCmd;
-  if (envDir !== undefined) {
-    if (process.platform === "win32") log.warn(`config dir ${envDir}: CLAUDE_CONFIG_DIR prefix is not supported on Windows — default dir used`);
-    else cmd = withEnv(claudeCmd, { CLAUDE_CONFIG_DIR: envDir });
+  if (Object.values(env).some((v) => v !== undefined)) {
+    if (process.platform === "win32") log.warn("environment prefix (env / config dir) is not supported on Windows — not applied");
+    else cmd = withEnv(claudeCmd, env);
   }
   return wrapCommand({
     cmd,
@@ -832,6 +843,7 @@ function compactLaunch(p: LaunchParams): LaunchParams | undefined {
     ...(p.renamed ? { renamed: true } : {}),
     ...(p.adopted ? { adopted: true } : {}),
     ...(p.configDir ? { configDir: p.configDir } : {}),
+    ...(p.env && Object.keys(p.env).length > 0 ? { env: p.env } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -1304,6 +1316,7 @@ function presetLaunchParams(preset: SessionPreset): LaunchParams {
     shellWrapper: preset.shellWrapper || undefined,
     presetLabel: preset.label,
     configDir: preset.configDir || undefined,
+    env: preset.env,
   };
 }
 
